@@ -78,7 +78,7 @@ It drops only this application's local tables, recreates them, and inserts:
 
 - four Candidate demo accounts;
 - two Employer demo accounts;
-- a Python/SQL job and an empty-requirements job;
+- three jobs in ID order: Acme Analytics' Backend Engineer (Python, SQL), Beta Labs' Open Skills Role (no required skills), and Beta Labs' Data Platform Engineer (Python, Docker, SQL);
 - the required 100/50/0/100 match examples;
 - applications covering Pending, Interviewing, Rejected, Accepted;
 - Bob and Dave as two Interviewing candidates eligible for the same free slot;
