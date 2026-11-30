@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import pytest
+from werkzeug.datastructures import Headers
 
 from recruiting import create_app
 from recruiting.db import get_db, reset_db
@@ -24,8 +25,24 @@ def app(tmp_path):
 
 
 @pytest.fixture()
-def client(app):
-    return app.test_client()
+def client(app, monkeypatch):
+    client = app.test_client()
+    open_request = client.open
+
+    def open_with_csrf(*args, **kwargs):
+        if kwargs.get("method", "GET").upper() in {"POST", "PUT", "PATCH", "DELETE"}:
+            headers = Headers(kwargs.get("headers"))
+            data = kwargs.get("data") or {}
+            if "X-CSRF-Token" not in headers and "csrf_token" not in data:
+                with client.session_transaction() as session:
+                    token = session.get("_csrf_token") if session.get("user_id") else None
+                if token:
+                    headers["X-CSRF-Token"] = token
+                    kwargs["headers"] = headers
+        return open_request(*args, **kwargs)
+
+    monkeypatch.setattr(client, "open", open_with_csrf)
+    return client
 
 
 @pytest.fixture()

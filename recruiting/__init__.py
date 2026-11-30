@@ -1,18 +1,26 @@
 from __future__ import annotations
 
+import hmac
 import os
 import secrets
 from datetime import datetime
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
-from flask import Flask, jsonify, redirect, render_template, request
+from flask import Flask, abort, g, jsonify, redirect, render_template, request, session
 
 from . import db
-from .demo_guard import install_demo_guard
+from .demo_guard import WRITE_METHODS, install_demo_guard
 
 
 APP_TZ = ZoneInfo("Asia/Shanghai")
+
+
+def get_csrf_token() -> str:
+    token = session.get("_csrf_token")
+    if not isinstance(token, str) or not token:
+        token = session["_csrf_token"] = secrets.token_urlsafe(32)
+    return token
 
 
 def _as_local_datetime(value: str) -> datetime:
@@ -74,6 +82,28 @@ def create_app(test_config: dict | None = None) -> Flask:
             forwarded_proto == "http" or '"scheme":"http"' in cf_visitor
         ):
             return redirect(request.url.replace("http://", "https://", 1), code=308)
+
+    @app.context_processor
+    def inject_csrf_token():
+        return {"csrf_token": get_csrf_token}
+
+    @app.before_request
+    def validate_csrf_token():
+        if request.method not in WRITE_METHODS or g.user is None:
+            return
+
+        submitted = request.form.get("csrf_token") or request.headers.get("X-CSRF-Token")
+        expected = session.get("_csrf_token")
+        if (
+            isinstance(submitted, str) and submitted
+            and isinstance(expected, str) and expected
+            and hmac.compare_digest(submitted.encode("utf-8"), expected.encode("utf-8"))
+        ):
+            return
+
+        # Rendering the error must neither initialize a token nor consume flashes.
+        g.csrf_rejected = True
+        abort(403, description="Invalid or missing CSRF token")
 
     @app.get("/")
     def home():

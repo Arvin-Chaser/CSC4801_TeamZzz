@@ -28,7 +28,10 @@
       <div class="actions">
         <a class="button secondary small" href="{{ url_for('employer.applicants', job_id=job.id) }}">Applicants</a>
         <a href="{{ url_for('employer.job_edit', job_id=job.id) }}">Edit</a>
-        <form class="inline" method="post" action="{{ url_for('employer.job_delete', job_id=job.id) }}"><button class="link-button danger" type="submit">Delete</button></form>
+        <form class="inline" method="post" action="{{ url_for('employer.job_delete', job_id=job.id) }}">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+          <button class="link-button danger" type="submit">Delete</button>
+        </form>
       </div>
     </article>
   {% else %}<div class="empty">No jobs yet.</div>{% endfor %}
@@ -38,6 +41,7 @@
   <h2>Create 30-minute interview availability</h2>
   <p class="muted">Availability is shared across your jobs. Times are interpreted as <strong>Asia/Shanghai (UTC+8)</strong> and stored in UTC. Selecting a start time pre-fills +30 minutes automatically.</p>
   <form method="post" action="{{ url_for('employer.slot_create') }}" class="form-grid">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
     <label>Source job
       <select name="job_id" required>
         {% for job in jobs %}<option value="{{ job.id }}">{{ job.title }}</option>{% endfor %}
@@ -76,6 +80,7 @@
           </td>
           <td>
             <form method="post" action="{{ url_for('employer.slot_delete', slot_id=slot.id) }}">
+              <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
               <button class="link-button danger" type="submit">Delete</button>
             </form>
           </td>

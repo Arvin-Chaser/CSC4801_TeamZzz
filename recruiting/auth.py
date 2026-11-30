@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import secrets
 import sqlite3
 from datetime import datetime, timezone
 from functools import wraps
@@ -134,6 +135,7 @@ def login():
         else:
             session.clear()
             session["user_id"] = user["id"]
+            session["_csrf_token"] = secrets.token_urlsafe(32)
             destination = "candidate.dashboard" if user["role"] == "Candidate" else "employer.dashboard"
             return redirect(url_for(destination))
 
