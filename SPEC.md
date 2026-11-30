@@ -173,7 +173,7 @@ Form times are interpreted in **Asia/Shanghai** unless they already carry an exp
 `services.create_slot` executes inside `BEGIN IMMEDIATE` and validates:
 
 - owning employer exists and owns the selected job (404/403 before 400 date validation at the route layer);
-- both times are timezone-aware and valid after UTC conversion;
+- both times are timezone-aware and representable in UTC and Asia/Shanghai;
 - end is after start and duration is exactly 30 minutes before and after second-level normalization;
 - normalized start is strictly in the future.
 
