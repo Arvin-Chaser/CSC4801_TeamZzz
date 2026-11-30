@@ -16,6 +16,7 @@
     <div class="slot-grid">
       {% for slot in available_slots %}
         <form method="post" action="{{ url_for('candidate.book', application_id=application.id, slot_id=slot.id) }}" class="slot">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
           <div>
             <strong>{{ slot.start_at|localrange(slot.end_at) }}</strong>
             <div class="muted">30-minute interview slot</div>

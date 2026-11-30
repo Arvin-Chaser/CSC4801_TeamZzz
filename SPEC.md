@@ -73,7 +73,7 @@ Foreign keys (`PRAGMA foreign_keys = ON`), `PRAGMA busy_timeout = 5000`, and `PR
 
 Passwords are generated with Werkzeug's established `scrypt` password hashing. Registration enforces non-whitespace passwords between 8 and 128 characters. Password hashes never leave backend/database logic.
 
-After login, the session stores only `user_id`. A `before_app_request` hook reloads `id`, `username`, and `role` from the database.
+After login, the session stores `user_id` and a fresh CSRF token. A `before_app_request` hook reloads `id`, `username`, and `role` from the database.
 
 Protected routes use `role_required("Candidate")` or `role_required("Employer")`:
 
@@ -215,6 +215,10 @@ Jinja autoescaping remains enabled across all templates (including applicant res
 ### Passwords, sessions, and server defaults
 
 Passwords use Werkzeug `scrypt` hashes with an 8–128 character non-whitespace policy. Session cookies are `HttpOnly` and `SameSite=Lax` (plus `Secure` when `SESSION_COOKIE_SECURE=true`). `MAX_CONTENT_LENGTH` defaults to 2 MiB globally (`DEMO_MAX_REQUEST_BYTES=65536` in `DEMO_MODE`). `python -m recruiting` defaults to `debug=False` unless `FLASK_DEBUG=true` is set explicitly.
+
+### CSRF protection
+
+A centralized request hook validates a per-session CSRF token on cookie-authenticated `POST`, `PUT`, `PATCH`, and `DELETE` requests. Every POST form includes the token as a hidden field, and clients can also send it in `X-CSRF-Token`. Login rotates the token. Missing or invalid tokens return `403` before the route runs, including in test mode. Unauthenticated requests retain the existing login and authorization behavior.
 
 ### Secrets and test isolation
 

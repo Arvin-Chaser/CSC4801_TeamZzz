@@ -5,6 +5,7 @@
   <p class="eyebrow">Employer</p>
   <h1>Company profile</h1>
   <form method="post" class="stack">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
     <label>Company name<input name="company_name" value="{{ company.company_name }}" required></label>
     <label>Description<textarea name="description" rows="8">{{ company.description }}</textarea></label>
     <button class="button" type="submit">Save company profile</button>

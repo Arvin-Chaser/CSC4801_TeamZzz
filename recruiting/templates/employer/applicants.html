@@ -103,10 +103,12 @@
       <td>
         <div class="stack">
           <form method="post" action="{{ url_for('employer.application_status', application_id=item.application_id) }}" class="inline">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
             <select name="status">{% for status in statuses %}<option value="{{ status }}" {% if status == item.status %}selected{% endif %}>{{ status }}</option>{% endfor %}</select>
             <button class="button small" type="submit">Save</button>
           </form>
           <form method="post" action="{{ url_for('employer.application_ai_insight', application_id=item.application_id) }}" class="inline">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
             <button class="button secondary small" type="submit">
               {{ 'Refresh insight' if ai_application_id == item.application_id else 'AI insight' }}
             </button>

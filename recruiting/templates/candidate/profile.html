@@ -7,6 +7,7 @@
     <a class="button secondary small" href="{{ url_for('candidate.resume', candidate_id=g.user['id']) }}">Edit private resume →</a>
   </div>
   <form method="post" class="stack">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
     <label>Display name<input name="display_name" value="{{ profile.display_name }}" required></label>
     <label>Technical skills<textarea name="skills" rows="3" placeholder="Python, SQL, Docker">{{ skills }}</textarea></label>
     <p class="muted">Separate skills with commas, semicolons, or new lines. Matching trims whitespace, lowercases, and removes duplicates.</p>

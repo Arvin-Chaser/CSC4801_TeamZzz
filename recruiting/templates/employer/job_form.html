@@ -5,6 +5,7 @@
   <p class="eyebrow">Employer</p>
   <h1>{{ 'Edit job' if job else 'Post a job' }}</h1>
   <form method="post" class="stack">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
     <label>Title<input name="title" value="{{ job.title if job else '' }}" required></label>
     <label>Description<textarea name="description" rows="9" required>{{ job.description if job else '' }}</textarea></label>
     <label>Required skills<textarea name="required_skills" rows="2" placeholder="Python, SQL">{{ skills }}</textarea></label>

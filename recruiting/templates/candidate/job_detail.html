@@ -42,6 +42,7 @@
     </div>
   {% else %}
     <form method="post" action="{{ url_for('candidate.apply', job_id=job.id) }}">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
       <button class="button" type="submit">Apply now</button>
     </form>
   {% endif %}
@@ -65,6 +66,7 @@
   </p>
 
   <form method="post" action="{{ url_for('candidate.job_ai_insight', job_id=job.id) }}" class="stack">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
     <label class="checkbox-row">
       <input type="checkbox" name="include_resume" value="1" {% if ai_insight and ai_insight.resume_included %}checked{% endif %}>
       Include my own private raw-text resume excerpt in this optional analysis (opt-in)

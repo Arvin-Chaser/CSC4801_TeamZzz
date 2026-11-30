@@ -142,18 +142,28 @@ def test_demo_write_rate_limit_applies_after_login(tmp_path):
     )
     assert login.status_code == 302
 
+    oversized = client.post(
+        "/candidate/profile",
+        data={"display_name": "x" * 2000},
+        headers={"CF-Connecting-IP": "203.0.113.50"},
+    )
+    assert oversized.status_code == 413
+
+    with client.session_transaction() as session:
+        headers = {"CF-Connecting-IP": "203.0.113.50", "X-CSRF-Token": session["_csrf_token"]}
+
     for index in range(2):
         response = client.post(
             "/candidate/profile",
             data={"display_name": f"Writer {index}", "skills": "Python"},
-            headers={"CF-Connecting-IP": "203.0.113.50"},
+            headers=headers,
         )
         assert response.status_code == 302
 
     limited = client.post(
         "/candidate/profile",
         data={"display_name": "Blocked", "skills": "Python"},
-        headers={"CF-Connecting-IP": "203.0.113.50"},
+        headers=headers,
     )
     assert limited.status_code == 429
 
@@ -172,15 +182,18 @@ def test_demo_ai_rate_limit_returns_429(tmp_path):
         headers={"CF-Connecting-IP": "203.0.113.60"},
     ).status_code == 302
 
+    with client.session_transaction() as session:
+        headers = {"CF-Connecting-IP": "203.0.113.60", "X-CSRF-Token": session["_csrf_token"]}
+
     for _ in range(2):
         ok = client.post(
             f"/candidate/jobs/{job_id}/ai-insight",
-            headers={"CF-Connecting-IP": "203.0.113.60"},
+            headers=headers,
         )
         assert ok.status_code == 200
 
     blocked = client.post(
         f"/candidate/jobs/{job_id}/ai-insight",
-        headers={"CF-Connecting-IP": "203.0.113.60"},
+        headers=headers,
     )
     assert blocked.status_code == 429
