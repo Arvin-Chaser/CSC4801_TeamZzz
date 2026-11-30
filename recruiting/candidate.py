@@ -6,7 +6,7 @@ from flask import Blueprint, abort, current_app, flash, g, redirect, render_temp
 
 from .ai_advisor import generate_candidate_insight
 from .auth import role_required
-from .db import get_db, transaction
+from .db import get_db, is_valid_db_id, transaction
 from .matching import explain_skill_match, rank_jobs, skills_from_json, skills_to_json
 from .services import DomainError, apply_to_job, book_slot, iso_utc, search_jobs, utc_now
 
@@ -22,6 +22,8 @@ def _candidate_skills(db, user_id: int) -> list[str]:
 
 
 def _load_job_detail_context(db, candidate_id: int, job_id: int):
+    if not is_valid_db_id(job_id):
+        abort(404, description="Job not found")
     job = db.execute(
         """
         SELECT j.*, c.company_name, c.description AS company_description
@@ -224,6 +226,8 @@ def applications():
 @bp.get("/applications/<int:application_id>")
 @role_required("Candidate")
 def application_detail(application_id: int):
+    if not is_valid_db_id(application_id):
+        abort(404, description="Application not found")
     db = get_db()
     application = db.execute(
         """

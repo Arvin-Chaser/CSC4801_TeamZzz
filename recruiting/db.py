@@ -10,6 +10,13 @@ from flask import Flask, current_app, g
 from flask.cli import with_appcontext
 
 
+SQLITE_MAX_INT = (1 << 63) - 1
+
+
+def is_valid_db_id(value: int) -> bool:
+    return isinstance(value, int) and 1 <= value <= SQLITE_MAX_INT
+
+
 def get_db() -> sqlite3.Connection:
     if "db" not in g:
         conn = sqlite3.connect(
