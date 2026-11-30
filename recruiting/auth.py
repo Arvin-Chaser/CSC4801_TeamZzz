@@ -9,6 +9,7 @@ from flask import Blueprint, abort, flash, g, redirect, render_template, request
 from werkzeug.security import check_password_hash, generate_password_hash
 
 from .db import get_db, is_valid_db_id, transaction
+from .services import iso_utc, utc_now
 
 bp = Blueprint("auth", __name__, url_prefix="/auth")
 ROLES = ("Candidate", "Employer")
@@ -18,17 +19,29 @@ DUMMY_PASSWORD_HASH = generate_password_hash("dummy-timing-parity-sentinel-not-a
 @bp.before_app_request
 def load_logged_in_user() -> None:
     user_id = session.get("user_id")
-    if user_id is None:
-        g.user = None
-        return
+    session_id = session.get("session_id")
     g.user = None
-    if is_valid_db_id(user_id):
+    if "user_id" not in session and "session_id" not in session:
+        return
+    if is_valid_db_id(user_id) and isinstance(session_id, str) and session_id:
         g.user = get_db().execute(
-            "SELECT id, username, role FROM users WHERE id = ?",
-            (user_id,),
+            """
+            SELECT u.id, u.username, u.role
+            FROM users AS u
+            JOIN user_sessions AS s ON s.user_id = u.id
+            WHERE s.session_id = ? AND s.user_id = ? AND s.revoked_at IS NULL
+            """,
+            (session_id, user_id),
         ).fetchone()
     if g.user is None:
         session.clear()
+
+
+def _revoke_session(db, session_id: str, revoked_at: str) -> None:
+    db.execute(
+        "UPDATE user_sessions SET revoked_at = ? WHERE session_id = ? AND revoked_at IS NULL",
+        (revoked_at, session_id),
+    )
 
 
 def login_required(view):
@@ -126,7 +139,8 @@ def login():
     if request.method == "POST":
         username = request.form.get("username", "").strip()
         password = request.form.get("password", "")
-        user = get_db().execute(
+        db = get_db()
+        user = db.execute(
             "SELECT id, username, password_hash, role FROM users WHERE username = ?",
             (username,),
         ).fetchone()
@@ -136,8 +150,19 @@ def login():
         if user is None or not password_ok:
             flash("Invalid username or password.", "error")
         else:
+            old_session_id = session.get("session_id")
+            with transaction(db, immediate=True):
+                now = iso_utc(utc_now())
+                if isinstance(old_session_id, str) and old_session_id:
+                    _revoke_session(db, old_session_id, now)
+                sid = secrets.token_urlsafe(32)
+                db.execute(
+                    "INSERT INTO user_sessions(session_id, user_id, created_at) VALUES (?, ?, ?)",
+                    (sid, user["id"], now),
+                )
             session.clear()
             session["user_id"] = user["id"]
+            session["session_id"] = sid
             session["_csrf_token"] = secrets.token_urlsafe(32)
             destination = "candidate.dashboard" if user["role"] == "Candidate" else "employer.dashboard"
             return redirect(url_for(destination))
@@ -148,5 +173,10 @@ def login():
 @bp.post("/logout")
 @login_required
 def logout():
+    session_id = session.get("session_id")
+    if isinstance(session_id, str) and session_id:
+        db = get_db()
+        with transaction(db, immediate=True):
+            _revoke_session(db, session_id, iso_utc(utc_now()))
     session.clear()
     return redirect(url_for("home"))
