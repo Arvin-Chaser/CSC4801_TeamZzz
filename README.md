@@ -96,7 +96,7 @@ The complete suite is non-interactive and exits nonzero on failure. It covers ev
 - `DOCKER.md` — course Docker expectations.
 - `TEAM_GUIDE.md` — code tour and common safe modifications.
 - `deploy/demo/README.md` — isolated public-demo deployment and safety model.
-- `.github/ISSUE_TEMPLATE/audit_bug_report.yml` — required audit issue form.
+- `.github/ISSUE_TEMPLATE/` — audit issue forms by report type.
 - `.github/labels.yml` — required audit label definitions.
 
 ## Known Limitations
