@@ -121,6 +121,20 @@ def seed_demo_data(conn) -> None:
             (beta, "Open Skills Role", "Open to candidates from any technical background.", skills_to_json([]), created),
         ).lastrowid
 
+        conn.execute(
+            """
+            INSERT INTO jobs(employer_id, title, description, required_skills_json, created_at)
+            VALUES (?, ?, ?, ?, ?)
+            """,
+            (
+                beta,
+                "Data Platform Engineer",
+                "Build and operate containerized data pipelines.",
+                skills_to_json(["Python", "Docker", "SQL"]),
+                created,
+            ),
+        )
+
         accepted = conn.execute(
             "INSERT INTO applications(candidate_id, job_id, status, created_at) VALUES (?, ?, 'Accepted', ?)",
             (alice, backend, created),

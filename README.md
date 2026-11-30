@@ -45,7 +45,7 @@ All seeded accounts use the local/demo password **DemoPass123!**.
 | Candidate | carol | Rust; 0% match |
 | Candidate | dave | Go; second Interviewing candidate for booking conflict demo |
 | Employer | acme | Owns Backend Engineer and shared race slot |
-| Employer | beta | Owns Open Skills Role |
+| Employer | beta | Owns Open Skills Role and Data Platform Engineer |
 
 These credentials are intentionally non-production demo data.
 
@@ -83,7 +83,7 @@ The complete suite is non-interactive and exits nonzero on failure. It covers ev
 | FP-PROC-1 | Living architecture/data/auth/routes/UI/matching/booking/security/AI data-flow spec | `SPEC.md` | Document review against graded commit |
 | FP-DOC-1 | Exact prerequisites/install/env/DB/seed/run/test/Docker/troubleshooting | `INSTALL.md` | Clean-checkout verification |
 | FP-DOC-2 | Overview, architecture, demo accounts, test command, docs, mapping, limitations | `README.md` | Document review |
-| FP-DOC-3 | Deterministic reset+seed with required actors/examples/statuses/race fixture | `recruiting/seed.py`, CLI command | Seed data exercised across unit suite |
+| FP-DOC-3 | Deterministic reset+seed with required actors, jobs, matching examples, statuses, and race fixture | `recruiting/seed.py`, CLI command | `test_fp_doc_3_reset_seed_contract` |
 | FP-TEST-1 | Student-written unit tests for every functional requirement plus security, conflict, and FP-MATCH-2 cases | `tests/unit/` | `python -m pytest -q` |
 | FP-SUB-1 | Permanent main-branch commit URL + Docker-buildable graded commit | `Dockerfile`, `INSTALL.md`, repository `main` branch | Verified via clean Docker build, seed, pytest, and `/healthz` check |
 
