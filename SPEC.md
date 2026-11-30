@@ -74,7 +74,7 @@ Foreign keys (`PRAGMA foreign_keys = ON`), `PRAGMA busy_timeout = 5000`, and `PR
 Passwords are generated with Werkzeug's established `scrypt` password hashing. Registration enforces non-whitespace passwords between 8 and 128 characters. Password hashes never leave backend/database logic.
 When a username is not found, login verifies the submitted password against a precomputed dummy `scrypt` hash so both credential failure paths perform comparable work.
 
-After login, the session stores `user_id` and a fresh CSRF token. A `before_app_request` hook reloads `id`, `username`, and `role` from the database.
+On login, the server creates a fresh random session ID in `user_sessions`. The signed cookie stores that ID, `user_id`, and a fresh CSRF token. A `before_app_request` hook reloads `id`, `username`, and `role` only when the cookie matches an active session for that user. Sign-out revokes the current session before clearing the cookie. Successful re-login revokes the previous session from that client and issues a new ID. Other clients' sessions remain active.
 
 Protected routes use `role_required("Candidate")` or `role_required("Employer")`:
 

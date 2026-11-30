@@ -60,6 +60,7 @@ def reset_db() -> None:
         DROP TABLE IF EXISTS jobs;
         DROP TABLE IF EXISTS company_profiles;
         DROP TABLE IF EXISTS candidate_profiles;
+        DROP TABLE IF EXISTS user_sessions;
         DROP TABLE IF EXISTS users;
         """
     )

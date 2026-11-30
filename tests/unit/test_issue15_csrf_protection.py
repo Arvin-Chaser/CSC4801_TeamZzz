@@ -214,8 +214,10 @@ def test_authentication_and_role_precedence(app, db):
         response = client.post(path)
         assert response.status_code == 302
         assert response.headers["Location"] == "/auth/login"
+    assert list(db.iterdump()) == before_db
 
     token = _login(client, "bob")
+    before_db = list(db.iterdump())
     response = client.post("/employer/slots", headers={"X-CSRF-Token": token})
     assert response.status_code == 403
     assert b"Employer role required" in response.data
