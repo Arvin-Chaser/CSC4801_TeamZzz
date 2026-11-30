@@ -4,7 +4,7 @@ from flask import Blueprint, abort, current_app, flash, g, redirect, render_temp
 
 from .ai_advisor import generate_employer_insight
 from .auth import role_required
-from .db import get_db, transaction
+from .db import get_db, is_valid_db_id, transaction
 from .matching import rank_applicants, skills_from_json, skills_to_json
 from .services import (
     DomainError,
@@ -22,6 +22,8 @@ bp = Blueprint("employer", __name__, url_prefix="/employer")
 
 
 def _owned_job_or_error(job_id: int):
+    if not is_valid_db_id(job_id):
+        abort(404, description="Job not found")
     job = get_db().execute("SELECT * FROM jobs WHERE id = ?", (job_id,)).fetchone()
     if job is None:
         abort(404, description="Job not found")
@@ -197,6 +199,8 @@ def applicants(job_id: int):
 @bp.post("/applications/<int:application_id>/ai-insight")
 @role_required("Employer")
 def application_ai_insight(application_id: int):
+    if not is_valid_db_id(application_id):
+        abort(404, description="Application not found")
     db = get_db()
     row = db.execute(
         """

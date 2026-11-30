@@ -4,6 +4,8 @@ import json
 import re
 from typing import Iterable
 
+from .db import is_valid_db_id
+
 
 def normalize_skills(values: str | Iterable[str] | None) -> list[str]:
     if values is None:
@@ -73,10 +75,12 @@ def explain_skill_match(candidate_skills, required_skills) -> dict:
 
 
 def rank_jobs(conn, candidate_id: int) -> list[dict]:
-    profile = conn.execute(
-        "SELECT skills_json FROM candidate_profiles WHERE user_id = ?",
-        (candidate_id,),
-    ).fetchone()
+    profile = None
+    if is_valid_db_id(candidate_id):
+        profile = conn.execute(
+            "SELECT skills_json FROM candidate_profiles WHERE user_id = ?",
+            (candidate_id,),
+        ).fetchone()
     candidate_skills = skills_from_json(profile["skills_json"] if profile else "[]")
     rows = conn.execute(
         """
@@ -101,6 +105,8 @@ def rank_jobs(conn, candidate_id: int) -> list[dict]:
 
 
 def rank_applicants(conn, job_id: int) -> list[dict]:
+    if not is_valid_db_id(job_id):
+        return []
     job = conn.execute(
         "SELECT id, required_skills_json FROM jobs WHERE id = ?",
         (job_id,),

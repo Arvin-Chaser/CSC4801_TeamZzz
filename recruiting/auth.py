@@ -7,7 +7,7 @@ from functools import wraps
 from flask import Blueprint, abort, flash, g, redirect, render_template, request, session, url_for
 from werkzeug.security import check_password_hash, generate_password_hash
 
-from .db import get_db, transaction
+from .db import get_db, is_valid_db_id, transaction
 
 bp = Blueprint("auth", __name__, url_prefix="/auth")
 ROLES = ("Candidate", "Employer")
@@ -19,10 +19,12 @@ def load_logged_in_user() -> None:
     if user_id is None:
         g.user = None
         return
-    g.user = get_db().execute(
-        "SELECT id, username, role FROM users WHERE id = ?",
-        (user_id,),
-    ).fetchone()
+    g.user = None
+    if is_valid_db_id(user_id):
+        g.user = get_db().execute(
+            "SELECT id, username, role FROM users WHERE id = ?",
+            (user_id,),
+        ).fetchone()
     if g.user is None:
         session.clear()
 

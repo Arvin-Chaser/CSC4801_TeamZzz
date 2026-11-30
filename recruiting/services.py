@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 
 from . import APP_TZ
-from .db import transaction
+from .db import is_valid_db_id, transaction
 
 
 VALID_STATUSES = ("Pending", "Interviewing", "Rejected", "Accepted")
@@ -18,6 +18,11 @@ class DomainError(Exception):
 
     def __str__(self) -> str:
         return self.message
+
+
+class NotFoundError(DomainError):
+    def __init__(self, message: str):
+        super().__init__(message, 404)
 
 
 def utc_now() -> datetime:
@@ -43,12 +48,16 @@ def parse_local_datetime(value: str) -> datetime:
 
 
 def apply_to_job(conn, candidate_id: int, job_id: int, *, now=None) -> int:
+    if not is_valid_db_id(job_id):
+        raise NotFoundError("Job not found")
+    if not is_valid_db_id(candidate_id):
+        raise NotFoundError("Candidate not found")
     now = (now or utc_now()).astimezone(timezone.utc)
     try:
         with transaction(conn, immediate=True):
             job = conn.execute("SELECT 1 FROM jobs WHERE id = ?", (job_id,)).fetchone()
             if job is None:
-                raise DomainError("Job not found", 404)
+                raise NotFoundError("Job not found")
             existing = conn.execute(
                 "SELECT 1 FROM applications WHERE candidate_id = ? AND job_id = ?",
                 (candidate_id, job_id),
@@ -68,10 +77,12 @@ def apply_to_job(conn, candidate_id: int, job_id: int, *, now=None) -> int:
 
 
 def create_slot(conn, employer_id: int, job_id: int, start_at: datetime, end_at: datetime, *, now=None) -> int:
+    if not is_valid_db_id(job_id):
+        raise NotFoundError("Job not found")
     with transaction(conn, immediate=True):
         job = conn.execute("SELECT id, employer_id FROM jobs WHERE id = ?", (job_id,)).fetchone()
         if job is None:
-            raise DomainError("Job not found", 404)
+            raise NotFoundError("Job not found")
         if job["employer_id"] != employer_id:
             raise DomainError("Forbidden", 403)
 
@@ -107,13 +118,15 @@ def create_slot(conn, employer_id: int, job_id: int, start_at: datetime, end_at:
 
 
 def delete_slot(conn, employer_id: int, slot_id: int) -> None:
+    if not is_valid_db_id(slot_id):
+        raise NotFoundError("Interview slot not found")
     with transaction(conn, immediate=True):
         slot = conn.execute(
             "SELECT id, employer_id FROM interview_slots WHERE id = ?",
             (slot_id,),
         ).fetchone()
         if slot is None:
-            raise DomainError("Interview slot not found", 404)
+            raise NotFoundError("Interview slot not found")
         if slot["employer_id"] != employer_id:
             raise DomainError("Forbidden", 403)
         booked = conn.execute("SELECT 1 FROM bookings WHERE slot_id = ?", (slot_id,)).fetchone()
@@ -123,10 +136,12 @@ def delete_slot(conn, employer_id: int, slot_id: int) -> None:
 
 
 def delete_job(conn, employer_id: int, job_id: int) -> None:
+    if not is_valid_db_id(job_id):
+        raise NotFoundError("Job not found")
     with transaction(conn, immediate=True):
         job = conn.execute("SELECT id, employer_id FROM jobs WHERE id = ?", (job_id,)).fetchone()
         if job is None:
-            raise DomainError("Job not found", 404)
+            raise NotFoundError("Job not found")
         if job["employer_id"] != employer_id:
             raise DomainError("Forbidden", 403)
 
@@ -139,6 +154,8 @@ def delete_job(conn, employer_id: int, job_id: int) -> None:
 
 
 def update_application_status(conn, employer_id: int, application_id: int, status: str) -> int:
+    if not is_valid_db_id(application_id):
+        raise NotFoundError("Application not found")
     with transaction(conn, immediate=True):
         row = conn.execute(
             """
@@ -150,7 +167,7 @@ def update_application_status(conn, employer_id: int, application_id: int, statu
             (application_id,),
         ).fetchone()
         if row is None:
-            raise DomainError("Application not found", 404)
+            raise NotFoundError("Application not found")
         if row["employer_id"] != employer_id:
             raise DomainError("Forbidden", 403)
         if status not in VALID_STATUSES:
@@ -160,6 +177,8 @@ def update_application_status(conn, employer_id: int, application_id: int, statu
 
 
 def book_slot(conn, candidate_id: int, application_id: int, slot_id: int, *, now=None) -> int:
+    if not is_valid_db_id(application_id):
+        raise NotFoundError("Application not found")
     now = (now or utc_now()).astimezone(timezone.utc)
     try:
         with transaction(conn, immediate=True):
@@ -173,10 +192,12 @@ def book_slot(conn, candidate_id: int, application_id: int, slot_id: int, *, now
                 (application_id,),
             ).fetchone()
             if application is None:
-                raise DomainError("Application not found", 404)
+                raise NotFoundError("Application not found")
             if application["candidate_id"] != candidate_id:
                 raise DomainError("Forbidden", 403)
 
+            if not is_valid_db_id(slot_id):
+                raise NotFoundError("Interview slot not found")
             slot = conn.execute(
                 """
                 SELECT id, job_id, employer_id, start_at, end_at
@@ -186,7 +207,7 @@ def book_slot(conn, candidate_id: int, application_id: int, slot_id: int, *, now
                 (slot_id,),
             ).fetchone()
             if slot is None:
-                raise DomainError("Interview slot not found", 404)
+                raise NotFoundError("Interview slot not found")
             if slot["employer_id"] != application["employer_id"]:
                 raise DomainError("Slot does not belong to this application", 403)
             if application["status"] != "Interviewing":
