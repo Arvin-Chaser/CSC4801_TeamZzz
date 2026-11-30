@@ -57,7 +57,15 @@
         <tr>
           <td>{{ slot.title }}</td>
           <td>{{ slot.start_at|localrange(slot.end_at) }}</td>
-          <td><span class="pill {{ 'status-interviewing' if slot.application_id else 'status-accepted' }}">{{ 'Booked' if slot.application_id else 'Available' }}</span></td>
+          <td>
+            {% if slot.application_id %}
+              <span class="pill status-interviewing">Booked</span>
+            {% elif slot.is_expired %}
+              <span class="pill">Expired</span>
+            {% else %}
+              <span class="pill status-accepted">Available</span>
+            {% endif %}
+          </td>
           <td>
             {% if slot.application_id %}
               <strong>{{ slot.booked_candidate_name }}</strong>

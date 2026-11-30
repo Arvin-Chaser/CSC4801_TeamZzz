@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from datetime import datetime
+
 from flask import Blueprint, abort, current_app, flash, g, redirect, render_template, request, url_for
 
 from .ai_advisor import generate_employer_insight
@@ -68,7 +70,7 @@ def dashboard():
         item = dict(row)
         item["required_skills"] = skills_from_json(item["required_skills_json"])
         jobs.append(item)
-    slots = db.execute(
+    slot_rows = db.execute(
         """
         SELECT s.*, j.title,
                b.application_id,
@@ -85,6 +87,19 @@ def dashboard():
         """,
         (g.user["id"],),
     ).fetchall()
+    now = utc_now()
+    slots = []
+    for row in slot_rows:
+        slot = dict(row)
+        slot["is_expired"] = False
+        if not slot["application_id"]:
+            try:
+                start = datetime.fromisoformat(slot["start_at"])
+                slot["is_expired"] = start.tzinfo is None or start <= now
+            except (TypeError, ValueError, OverflowError):
+                # Treat invalid legacy timestamps as unavailable.
+                slot["is_expired"] = True
+        slots.append(slot)
     return render_template("employer/dashboard.html", company=company, jobs=jobs, slots=slots)
 
 
