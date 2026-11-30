@@ -15,6 +15,13 @@ from .demo_guard import install_demo_guard
 APP_TZ = ZoneInfo("Asia/Shanghai")
 
 
+def _as_local_datetime(value: str) -> datetime:
+    parsed = datetime.fromisoformat(value)
+    if parsed.tzinfo is None:
+        raise ValueError("Timestamp has no timezone")
+    return parsed.astimezone(APP_TZ)
+
+
 def create_app(test_config: dict | None = None) -> Flask:
     app = Flask(__name__, instance_relative_config=True)
     default_db = Path(os.environ.get("DATABASE_PATH", Path(app.instance_path) / "recruiting.sqlite3"))
@@ -93,29 +100,21 @@ def create_app(test_config: dict | None = None) -> Flask:
         if not value:
             return "—"
         try:
-            parsed = datetime.fromisoformat(value)
-            if parsed.tzinfo is None:
-                return value
-            return parsed.astimezone(APP_TZ).strftime("%Y-%m-%d %H:%M")
-        except ValueError:
+            return _as_local_datetime(value).strftime("%Y-%m-%d %H:%M")
+        except (ValueError, OverflowError):
             return value
 
     @app.template_filter("localrange")
     def localrange(start: str | None, end: str | None = None) -> str:
         if not start:
             return "Not booked"
-        start_text = localtime(start)
-        if not end:
-            return f"{start_text} (Asia/Shanghai)"
         try:
-            end_parsed = datetime.fromisoformat(end)
-            end_text = (
-                end_parsed.astimezone(APP_TZ).strftime("%H:%M")
-                if end_parsed.tzinfo is not None
-                else end
-            )
-        except ValueError:
-            end_text = end
+            start_text = _as_local_datetime(start).strftime("%Y-%m-%d %H:%M")
+            if not end:
+                return f"{start_text} (Asia/Shanghai)"
+            end_text = _as_local_datetime(end).strftime("%H:%M")
+        except (ValueError, OverflowError):
+            return f"{start}–{end}" if end else start
         return f"{start_text}–{end_text} (Asia/Shanghai)"
 
     @app.errorhandler(400)

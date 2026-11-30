@@ -3,12 +3,11 @@ from __future__ import annotations
 import sqlite3
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
-from zoneinfo import ZoneInfo
 
+from . import APP_TZ
 from .db import transaction
 
 
-APP_TIMEZONE = ZoneInfo("Asia/Shanghai")
 VALID_STATUSES = ("Pending", "Interviewing", "Rejected", "Accepted")
 
 
@@ -37,7 +36,7 @@ def parse_local_datetime(value: str) -> datetime:
     try:
         parsed = datetime.fromisoformat(value.strip())
         if parsed.tzinfo is None:
-            parsed = parsed.replace(tzinfo=APP_TIMEZONE)
+            parsed = parsed.replace(tzinfo=APP_TZ)
         return parsed.astimezone(timezone.utc)
     except (TypeError, ValueError, OverflowError):
         raise DomainError("Invalid date/time", 400) from None
@@ -82,7 +81,9 @@ def create_slot(conn, employer_id: int, job_id: int, start_at: datetime, end_at:
         try:
             start_utc = start_at.astimezone(timezone.utc)
             end_utc = end_at.astimezone(timezone.utc)
-        except OverflowError:
+            start_utc.astimezone(APP_TZ)
+            end_utc.astimezone(APP_TZ)
+        except (ValueError, OverflowError):
             raise DomainError("Invalid date/time", 400) from None
         if end_utc <= start_utc:
             raise DomainError("End time must be after start time", 400)
