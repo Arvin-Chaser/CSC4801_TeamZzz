@@ -52,9 +52,9 @@ def apply_to_job(conn, candidate_id: int, job_id: int, *, now=None) -> int:
         raise NotFoundError("Job not found")
     if not is_valid_db_id(candidate_id):
         raise NotFoundError("Candidate not found")
-    now = (now or utc_now()).astimezone(timezone.utc)
     try:
         with transaction(conn, immediate=True):
+            current_now = (now or utc_now()).astimezone(timezone.utc)
             job = conn.execute("SELECT 1 FROM jobs WHERE id = ?", (job_id,)).fetchone()
             if job is None:
                 raise NotFoundError("Job not found")
@@ -69,7 +69,7 @@ def apply_to_job(conn, candidate_id: int, job_id: int, *, now=None) -> int:
                 INSERT INTO applications(candidate_id, job_id, status, created_at)
                 VALUES (?, ?, 'Pending', ?)
                 """,
-                (candidate_id, job_id, iso_utc(now)),
+                (candidate_id, job_id, iso_utc(current_now)),
             )
             return int(cursor.lastrowid)
     except sqlite3.IntegrityError as exc:
@@ -86,7 +86,6 @@ def create_slot(conn, employer_id: int, job_id: int, start_at: datetime, end_at:
         if job["employer_id"] != employer_id:
             raise DomainError("Forbidden", 403)
 
-        now_utc = (now or utc_now()).astimezone(timezone.utc)
         if start_at.tzinfo is None or end_at.tzinfo is None:
             raise DomainError("Timezone-aware times are required", 400)
         try:
@@ -104,7 +103,8 @@ def create_slot(conn, employer_id: int, job_id: int, start_at: datetime, end_at:
         end_stored = end_utc.replace(microsecond=0)
         if end_stored - start_stored != timedelta(minutes=30):
             raise DomainError("Interview slots must be exactly 30 minutes", 400)
-        if start_stored <= now_utc:
+        current_now = (now or utc_now()).astimezone(timezone.utc)
+        if start_stored <= current_now:
             raise DomainError("Interview slots must be in the future", 400)
 
         cursor = conn.execute(
@@ -179,9 +179,9 @@ def update_application_status(conn, employer_id: int, application_id: int, statu
 def book_slot(conn, candidate_id: int, application_id: int, slot_id: int, *, now=None) -> int:
     if not is_valid_db_id(application_id):
         raise NotFoundError("Application not found")
-    now = (now or utc_now()).astimezone(timezone.utc)
     try:
         with transaction(conn, immediate=True):
+            current_now = (now or utc_now()).astimezone(timezone.utc)
             application = conn.execute(
                 """
                 SELECT a.id, a.candidate_id, a.job_id, a.status, j.employer_id
@@ -212,7 +212,7 @@ def book_slot(conn, candidate_id: int, application_id: int, slot_id: int, *, now
                 raise DomainError("Slot does not belong to this application", 403)
             if application["status"] != "Interviewing":
                 raise DomainError("Application must be Interviewing", 409)
-            if datetime.fromisoformat(slot["start_at"]).astimezone(timezone.utc) <= now:
+            if datetime.fromisoformat(slot["start_at"]).astimezone(timezone.utc) <= current_now:
                 raise DomainError("Interview slot is no longer in the future", 409)
 
             existing_application = conn.execute(
@@ -230,7 +230,7 @@ def book_slot(conn, candidate_id: int, application_id: int, slot_id: int, *, now
 
             cursor = conn.execute(
                 "INSERT INTO bookings(application_id, slot_id, booked_at) VALUES (?, ?, ?)",
-                (application_id, slot_id, iso_utc(now)),
+                (application_id, slot_id, iso_utc(current_now)),
             )
             return int(cursor.lastrowid)
     except sqlite3.IntegrityError as exc:
