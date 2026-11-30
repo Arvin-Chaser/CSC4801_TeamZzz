@@ -12,6 +12,7 @@ from .db import get_db, is_valid_db_id, transaction
 
 bp = Blueprint("auth", __name__, url_prefix="/auth")
 ROLES = ("Candidate", "Employer")
+DUMMY_PASSWORD_HASH = generate_password_hash("dummy-timing-parity-sentinel-not-a-user-password")
 
 
 @bp.before_app_request
@@ -130,7 +131,9 @@ def login():
             (username,),
         ).fetchone()
 
-        if user is None or not check_password_hash(user["password_hash"], password):
+        candidate_hash = user["password_hash"] if user is not None else DUMMY_PASSWORD_HASH
+        password_ok = check_password_hash(candidate_hash, password)
+        if user is None or not password_ok:
             flash("Invalid username or password.", "error")
         else:
             session.clear()
