@@ -7,6 +7,7 @@ from flask import Blueprint, abort, current_app, flash, g, redirect, render_temp
 from .ai_advisor import generate_employer_insight
 from .auth import role_required
 from .db import get_db, is_valid_db_id, transaction
+from .forms import form_text
 from .matching import rank_applicants, skills_from_json, skills_to_json
 from .services import (
     DomainError,
@@ -15,7 +16,7 @@ from .services import (
     delete_job,
     delete_slot,
     iso_utc,
-    parse_local_datetime,
+    owned_job,
     update_application_status,
     utc_now,
 )
@@ -24,14 +25,18 @@ bp = Blueprint("employer", __name__, url_prefix="/employer")
 
 
 def _owned_job_or_error(job_id: int):
-    if not is_valid_db_id(job_id):
-        abort(404, description="Job not found")
-    job = get_db().execute("SELECT * FROM jobs WHERE id = ?", (job_id,)).fetchone()
-    if job is None:
-        abort(404, description="Job not found")
-    if job["employer_id"] != g.user["id"]:
-        abort(403, description="Forbidden")
-    return job
+    try:
+        return owned_job(get_db(), g.user["id"], job_id)
+    except DomainError as exc:
+        abort(exc.status_code, description=exc.message)
+
+
+def _job_fields():
+    title = form_text("title").strip()
+    description = form_text("description").strip()
+    if not title or not description:
+        abort(400, description="Job title and description are required")
+    return title, description, skills_to_json(form_text("required_skills"))
 
 
 def _applicant_summary(applicants: list[dict]) -> dict:
@@ -50,43 +55,44 @@ def _applicant_summary(applicants: list[dict]) -> dict:
 @role_required("Employer")
 def dashboard():
     db = get_db()
-    company = db.execute(
-        "SELECT company_name, description FROM company_profiles WHERE user_id = ?",
-        (g.user["id"],),
-    ).fetchone()
-    job_rows = db.execute(
-        """
-        SELECT j.*,
-               (SELECT COUNT(*) FROM applications a WHERE a.job_id = j.id) AS application_count,
-               (SELECT COUNT(*) FROM interview_slots s WHERE s.job_id = j.id) AS slot_count
-        FROM jobs j
-        WHERE j.employer_id = ?
-        ORDER BY j.title COLLATE NOCASE, j.id
-        """,
-        (g.user["id"],),
-    ).fetchall()
+    with transaction(db):
+        company = db.execute(
+            "SELECT company_name, description FROM company_profiles WHERE user_id = ?",
+            (g.user["id"],),
+        ).fetchone()
+        job_rows = db.execute(
+            """
+            SELECT j.*,
+                   (SELECT COUNT(*) FROM applications a WHERE a.job_id = j.id) AS application_count,
+                   (SELECT COUNT(*) FROM interview_slots s WHERE s.job_id = j.id) AS slot_count
+            FROM jobs j
+            WHERE j.employer_id = ?
+            ORDER BY j.title COLLATE NOCASE, j.id
+            """,
+            (g.user["id"],),
+        ).fetchall()
+        slot_rows = db.execute(
+            """
+            SELECT s.*, j.title,
+                   b.application_id,
+                   p.display_name AS booked_candidate_name,
+                   aj.title AS booked_job_title
+            FROM interview_slots s
+            JOIN jobs j ON j.id = s.job_id
+            LEFT JOIN bookings b ON b.slot_id = s.id
+            LEFT JOIN applications a ON a.id = b.application_id
+            LEFT JOIN candidate_profiles p ON p.user_id = a.candidate_id
+            LEFT JOIN jobs aj ON aj.id = a.job_id
+            WHERE s.employer_id = ?
+            ORDER BY s.start_at, s.id
+            """,
+            (g.user["id"],),
+        ).fetchall()
     jobs = []
     for row in job_rows:
         item = dict(row)
         item["required_skills"] = skills_from_json(item["required_skills_json"])
         jobs.append(item)
-    slot_rows = db.execute(
-        """
-        SELECT s.*, j.title,
-               b.application_id,
-               p.display_name AS booked_candidate_name,
-               aj.title AS booked_job_title
-        FROM interview_slots s
-        JOIN jobs j ON j.id = s.job_id
-        LEFT JOIN bookings b ON b.slot_id = s.id
-        LEFT JOIN applications a ON a.id = b.application_id
-        LEFT JOIN candidate_profiles p ON p.user_id = a.candidate_id
-        LEFT JOIN jobs aj ON aj.id = a.job_id
-        WHERE s.employer_id = ?
-        ORDER BY s.start_at, s.id
-        """,
-        (g.user["id"],),
-    ).fetchall()
     now = utc_now()
     slots = []
     for row in slot_rows:
@@ -108,11 +114,13 @@ def dashboard():
 def company():
     db = get_db()
     if request.method == "POST":
-        company_name = request.form.get("company_name", "").strip()
-        description = request.form.get("description", "")
-        if not company_name:
-            abort(400, description="Company name is required")
-        with transaction(db):
+        with transaction(db, immediate=True):
+            if db.execute("SELECT 1 FROM company_profiles WHERE user_id = ?", (g.user["id"],)).fetchone() is None:
+                abort(404, description="Company profile not found")
+            company_name = form_text("company_name").strip()
+            description = form_text("description")
+            if not company_name:
+                abort(400, description="Company name is required")
             db.execute(
                 "UPDATE company_profiles SET company_name = ?, description = ? WHERE user_id = ?",
                 (company_name, description, g.user["id"]),
@@ -131,10 +139,7 @@ def company():
 @role_required("Employer")
 def job_new():
     if request.method == "POST":
-        title = request.form.get("title", "").strip()
-        description = request.form.get("description", "").strip()
-        if not title or not description:
-            abort(400, description="Job title and description are required")
+        title, description, required_skills = _job_fields()
         db = get_db()
         with transaction(db):
             db.execute(
@@ -146,7 +151,7 @@ def job_new():
                     g.user["id"],
                     title,
                     description,
-                    skills_to_json(request.form.get("required_skills", "")),
+                    required_skills,
                     iso_utc(utc_now()),
                 ),
             )
@@ -158,24 +163,25 @@ def job_new():
 @bp.route("/jobs/<int:job_id>/edit", methods=("GET", "POST"))
 @role_required("Employer")
 def job_edit(job_id: int):
-    job = _owned_job_or_error(job_id)
     if request.method == "POST":
-        title = request.form.get("title", "").strip()
-        description = request.form.get("description", "").strip()
-        if not title or not description:
-            abort(400, description="Job title and description are required")
-        with transaction(get_db()):
-            get_db().execute(
+        db = get_db()
+        with transaction(db, immediate=True):
+            _owned_job_or_error(job_id)
+            title, description, required_skills = _job_fields()
+            cursor = db.execute(
                 """
                 UPDATE jobs
                 SET title = ?, description = ?, required_skills_json = ?
-                WHERE id = ?
+                WHERE id = ? AND employer_id = ?
                 """,
-                (title, description, skills_to_json(request.form.get("required_skills", "")), job_id),
+                (title, description, required_skills, job_id, g.user["id"]),
             )
+            if cursor.rowcount != 1:
+                abort(404, description="Job not found")
         flash("Job updated.", "success")
         return redirect(url_for("employer.dashboard"))
 
+    job = _owned_job_or_error(job_id)
     return render_template(
         "employer/job_form.html",
         job=job,
@@ -197,8 +203,10 @@ def job_delete(job_id: int):
 @bp.get("/jobs/<int:job_id>/applicants")
 @role_required("Employer")
 def applicants(job_id: int):
-    job = _owned_job_or_error(job_id)
-    ranked = rank_applicants(get_db(), job_id)
+    db = get_db()
+    with transaction(db):
+        job = _owned_job_or_error(job_id)
+        ranked = rank_applicants(db, job_id)
     return render_template(
         "employer/applicants.html",
         job=job,
@@ -276,20 +284,25 @@ def application_status(application_id: int):
 @bp.post("/slots")
 @role_required("Employer")
 def slot_create():
+    raw_job_id = request.form.get("job_id", "0")
+    # Negative integer IDs retain the missing-job response.
+    digits = raw_job_id.removeprefix("-")
+    if not digits.isascii() or not digits.isdecimal():
+        abort(400, description="Invalid job ID")
+    digits = digits.lstrip("0")
+    if raw_job_id.startswith("-") or len(digits) > 19:
+        abort(404, description="Job not found")
+    job_id = int(digits or "0")
     try:
-        job_id = int(request.form.get("job_id", "0"))
-        _owned_job_or_error(job_id)
         create_slot(
             get_db(),
             g.user["id"],
             job_id,
-            parse_local_datetime(request.form.get("start_at", "")),
-            parse_local_datetime(request.form.get("end_at", "")),
+            request.form.get("start_at", ""),
+            request.form.get("end_at", ""),
         )
-    except (ValueError, DomainError) as exc:
-        if isinstance(exc, DomainError):
-            abort(exc.status_code, description=exc.message)
-        abort(400, description="Invalid job ID")
+    except DomainError as exc:
+        abort(exc.status_code, description=exc.message)
     flash("Interview slot created.", "success")
     return redirect(url_for("employer.dashboard"))
 

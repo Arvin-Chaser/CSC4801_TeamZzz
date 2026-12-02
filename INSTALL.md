@@ -82,7 +82,7 @@ It drops only this application's local tables, recreates them, and inserts:
 - the required 100/50/0/100 match examples;
 - applications covering Pending, Interviewing, Rejected, Accepted;
 - Bob and Dave as two Interviewing candidates eligible for the same free slot;
-- one historical booking retained on an Accepted application.
+- one Accepted application that retains a prior booking for a future interview.
 
 All demo accounts use DemoPass123!.
 
@@ -97,6 +97,17 @@ python -m recruiting
 Open http://127.0.0.1:8080.
 
 Health check: http://127.0.0.1:8080/healthz
+
+## Browser smoke flow
+
+Use a freshly seeded database and the shared demo password `DemoPass123!`. Sign out between roles or use separate browser profiles.
+
+1. Sign in as Candidate `bob`. Confirm that **Backend Engineer** shows a 50% match. Open **Edit skills** and save the profile, then open **Edit private resume** and save a short plain-text sample.
+2. Open **Backend Engineer** and confirm Bob's existing application is **Interviewing**. Browse to **Open Skills Role** and apply. In **Applications**, confirm that the new application is **Pending**.
+3. Sign in as Employer `acme`. Open **Applicants** for **Backend Engineer**, find Bob's application, and expand the resume preview. On the dashboard, create a future 30-minute slot that does not overlap seeded availability. Confirm it appears as **Available**.
+4. Sign in as Bob again. Open the **Interviewing** application and book the new slot. Confirm that the application shows the booked window in **Asia/Shanghai**. Sign in as Acme and confirm the slot shows **Booked** with Bob's name.
+
+## Alternative local server
 
 For a production-style local server instead of Flask's development server:
 
@@ -175,7 +186,7 @@ docker exec csc4801-teamzzz python -m pytest -q
 curl http://127.0.0.1:8080/healthz
 ~~~
 
-Then complete the documented browser smoke flow with one Candidate and one Employer demo account.
+Then complete the [browser smoke flow](#browser-smoke-flow) with the seeded Candidate and Employer accounts.
 
 ## Troubleshooting
 

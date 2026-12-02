@@ -13,6 +13,7 @@ from flask import Blueprint, Flask, abort, current_app, flash, g, redirect, rend
 from werkzeug.security import check_password_hash, generate_password_hash
 
 from .db import get_db, is_valid_db_id, transaction
+from .forms import form_text
 from .services import iso_utc, utc_now
 
 bp = Blueprint("auth", __name__, url_prefix="/auth")
@@ -187,7 +188,7 @@ def role_required(role: str):
 @bp.route("/register", methods=("GET", "POST"))
 def register():
     if request.method == "POST":
-        username = request.form.get("username", "").strip()
+        username = form_text("username").strip()
         password = request.form.get("password", "")
         role = request.form.get("role", "")
         error = None

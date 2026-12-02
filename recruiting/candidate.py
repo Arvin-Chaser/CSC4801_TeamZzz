@@ -7,6 +7,7 @@ from flask import Blueprint, abort, current_app, flash, g, redirect, render_temp
 from .ai_advisor import generate_candidate_insight
 from .auth import role_required
 from .db import get_db, is_valid_db_id, transaction
+from .forms import form_text
 from .matching import explain_skill_match, rank_jobs, skills_from_json, skills_to_json
 from .services import DomainError, apply_to_job, book_slot, iso_utc, search_jobs, utc_now
 
@@ -49,12 +50,13 @@ def _load_job_detail_context(db, candidate_id: int, job_id: int):
 @role_required("Candidate")
 def dashboard():
     db = get_db()
-    jobs = rank_jobs(db, g.user["id"])
-    candidate_skills = _candidate_skills(db, g.user["id"])
-    applied_rows = db.execute(
-        "SELECT job_id, id, status FROM applications WHERE candidate_id = ?",
-        (g.user["id"],),
-    ).fetchall()
+    with transaction(db):
+        jobs = rank_jobs(db, g.user["id"])
+        candidate_skills = _candidate_skills(db, g.user["id"])
+        applied_rows = db.execute(
+            "SELECT job_id, id, status FROM applications WHERE candidate_id = ?",
+            (g.user["id"],),
+        ).fetchall()
     applied_map = {row["job_id"]: dict(row) for row in applied_rows}
     return render_template(
         "candidate/dashboard.html",
@@ -88,11 +90,13 @@ def search():
 def profile():
     db = get_db()
     if request.method == "POST":
-        display_name = request.form.get("display_name", "").strip()
-        if not display_name:
-            abort(400, description="Display name is required")
-        skills_json = skills_to_json(request.form.get("skills", ""))
-        with transaction(db):
+        with transaction(db, immediate=True):
+            if db.execute("SELECT 1 FROM candidate_profiles WHERE user_id = ?", (g.user["id"],)).fetchone() is None:
+                abort(404, description="Candidate profile not found")
+            display_name = form_text("display_name").strip()
+            if not display_name:
+                abort(400, description="Display name is required")
+            skills_json = skills_to_json(form_text("skills"))
             db.execute(
                 "UPDATE candidate_profiles SET display_name = ?, skills_json = ? WHERE user_id = ?",
                 (display_name, skills_json, g.user["id"]),
@@ -127,12 +131,14 @@ def resume(candidate_id: int):
         abort(404, description="Candidate profile not found")
 
     if request.method == "POST":
-        resume_text = request.form.get("resume_text", "")
+        resume_text = form_text("resume_text")
         with transaction(db):
-            db.execute(
+            cursor = db.execute(
                 "UPDATE candidate_profiles SET resume_text = ? WHERE user_id = ?",
                 (resume_text, candidate_id),
             )
+            if cursor.rowcount != 1:
+                abort(404, description="Candidate profile not found")
         flash("Resume updated.", "success")
         return redirect(url_for("candidate.resume", candidate_id=candidate_id))
 

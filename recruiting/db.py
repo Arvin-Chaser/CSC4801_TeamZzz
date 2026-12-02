@@ -69,16 +69,14 @@ def reset_db() -> None:
 
 @contextmanager
 def transaction(conn: sqlite3.Connection, *, immediate: bool = False):
-    conn.execute("BEGIN IMMEDIATE" if immediate else "BEGIN")
+    conn.execute("BEGIN IMMEDIATE" if immediate else "BEGIN DEFERRED")
     try:
         yield
-    except Exception:
-        if conn.in_transaction:
-            conn.execute("ROLLBACK")
-        raise
-    else:
         if conn.in_transaction:
             conn.execute("COMMIT")
+    finally:
+        if conn.in_transaction:
+            conn.execute("ROLLBACK")
 
 
 @click.command("init-db")

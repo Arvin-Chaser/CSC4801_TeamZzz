@@ -23,7 +23,7 @@ The public demo uses synthetic data, preserves normal demo activity across resta
 
 ## Quick Start
 
-See `INSTALL.md` for clean-checkout, local, and Docker instructions.
+See [INSTALL.md](INSTALL.md) for clean-checkout, local, and Docker instructions.
 
 Fast local flow after installing dependencies:
 

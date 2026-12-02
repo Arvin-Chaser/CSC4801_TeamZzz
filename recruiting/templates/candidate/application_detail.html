@@ -15,11 +15,11 @@
     <p class="muted">All times are displayed in <strong>Asia/Shanghai (UTC+8)</strong>. Each booking is atomic at the database layer.</p>
     <div class="slot-grid">
       {% for slot in available_slots %}
-        <form method="post" action="{{ url_for('candidate.book', application_id=application.id, slot_id=slot.id) }}" class="slot">
+        <form method="post" action="{{ url_for('candidate.book', application_id=application.id, slot_id=slot.id) }}" class="slot" data-slot-start="{{ slot.start_at }}">
           <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
           <div>
             <strong>{{ slot.start_at|localrange(slot.end_at) }}</strong>
-            <div class="muted">30-minute interview slot</div>
+            <div class="muted" data-slot-status aria-live="polite">30-minute interview slot</div>
           </div>
           <button class="button small" type="submit">Book</button>
         </form>

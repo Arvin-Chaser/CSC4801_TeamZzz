@@ -41,7 +41,45 @@
     );
   }
 
+  function expireSlots() {
+    var slots = Array.from(document.querySelectorAll(".slot[data-slot-start]"), function (slot) {
+      return {
+        startMs: Date.parse(slot.dataset.slotStart),
+        status: slot.querySelector("[data-slot-status]"),
+        button: slot.querySelector('button[type="submit"]')
+      };
+    });
+    var timer;
+
+    function update() {
+      clearTimeout(timer);
+      var now = Date.now();
+      var next = Infinity;
+      slots = slots.filter(function (slot) {
+        if (now >= slot.startMs) {
+          slot.status.textContent = "Expired";
+          slot.button.disabled = true;
+          return false;
+        }
+        if (Number.isFinite(slot.startMs)) {
+          next = Math.min(next, slot.startMs - now);
+        }
+        return true;
+      });
+      if (Number.isFinite(next)) {
+        timer = setTimeout(update, Math.min(next, 2147483647));
+      }
+    }
+
+    document.addEventListener("visibilitychange", update);
+    window.addEventListener("pageshow", update);
+    update();
+  }
+
   document.addEventListener("DOMContentLoaded", function () {
+    if (document.querySelector(".slot[data-slot-start]")) {
+      expireSlots();
+    }
     var startInput = document.querySelector('input[data-slot-start="true"]');
     var endInput = document.querySelector('input[data-slot-end="true"]');
     if (!startInput || !endInput) {
