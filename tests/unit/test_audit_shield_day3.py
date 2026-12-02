@@ -1,7 +1,10 @@
 import re
+import shutil
 import sqlite3
+import subprocess
 from contextlib import closing
 from html import unescape
+from pathlib import Path
 from urllib.parse import urlencode
 
 import pytest
@@ -52,27 +55,39 @@ def test_job_edit_zero_updated_rows_is_not_success(client, login, db, ids):
 
 
 @pytest.mark.parametrize(
-    "username,path,query,update,id_key,old_text,new_text",
+    "username,method,path,query,update,id_key,old_text,new_text",
     [
         (
-            "acme", "/employer/", "FROM interview_slots s\n",
+            "acme", "GET", "/employer/", "FROM interview_slots s\n",
             "UPDATE jobs SET title = 'Concurrent title' WHERE id = ?", "backend",
             "Backend Engineer", "Concurrent title",
         ),
         (
-            "acme", "/employer/jobs/{backend}/applicants", "SELECT id, required_skills_json",
+            "acme", "GET", "/employer/jobs/{backend}/applicants", "SELECT id, required_skills_json",
             """UPDATE jobs SET required_skills_json = '["Zircon"]' WHERE id = ?""", "backend",
             'class="pill matched">Python', "Missing: Zircon",
         ),
         (
-            "bob", "/candidate/", "SELECT j.id, j.title",
+            "acme", "POST", "/employer/applications/{bob_backend}/ai-insight", "SELECT * FROM jobs",
+            """UPDATE jobs SET title = 'Concurrent title', required_skills_json = '["Zircon"]' WHERE id = ?""",
+            "backend", 'class="pill matched">Python', "Concurrent title",
+        ),
+        (
+            "bob", "GET", "/candidate/", "SELECT j.id, j.title",
             """UPDATE candidate_profiles SET skills_json = '["Zircon"]' WHERE user_id = ?""", "bob",
             "Matched: Python", ">Zircon</strong>",
+        ),
+        (
+            "bob", "GET", "/candidate/applications/{bob_backend}", "SELECT s.id, s.start_at, s.end_at",
+            """INSERT INTO bookings(application_id, slot_id, booked_at)
+               SELECT ?, id, '2099-01-01T09:00:00+00:00' FROM interview_slots
+               WHERE start_at = '2099-01-01T10:00:00+00:00'""",
+            "bob_backend", 'type="submit">Book</button>', "Interview booked",
         ),
     ],
 )
 def test_page_reads_use_one_snapshot(
-    app, client, login, db, ids, username, path, query, update, id_key, old_text, new_text,
+    app, client, login, db, ids, username, method, path, query, update, id_key, old_text, new_text,
 ):
     login(username)
     path = path.format(**ids)
@@ -84,7 +99,7 @@ def test_page_reads_use_one_snapshot(
 
         db.set_trace_callback(commit_between_reads)
         try:
-            response = client.get(path)
+            response = client.open(path, method=method)
         finally:
             db.set_trace_callback(None)
 
@@ -93,7 +108,9 @@ def test_page_reads_use_one_snapshot(
     assert old_text in response.text
     assert new_text not in response.text
     assert not db.in_transaction
-    assert new_text in client.get(path).text
+    updated = client.open(path, method=method)
+    assert new_text in updated.text
+    assert old_text not in updated.text
 
 
 def test_write_lock_timeout_serves_retryable_error(app, client, login, db, ids):
@@ -126,6 +143,34 @@ def test_overlap_is_employer_wide_and_allows_adjacent_slots(client, login, db, i
     assert post_slot(client, job_id, "2099-08-02T00:15:05", "2099-08-02T00:45:05").status_code == 302
     login("beta")
     assert post_slot(client, ids["open_role"]).status_code == 302
+
+
+@pytest.mark.parametrize("start,end,expected", [("18:29", "18:59", 409), ("18:30", "19:00", 302)])
+def test_candidate_booking_checks_cross_employer_overlap(client, login, db, ids, start, end, expected):
+    acme_slot = db.execute(
+        "SELECT id FROM interview_slots WHERE start_at = '2099-01-01T10:00:00+00:00'",
+    ).fetchone()["id"]
+    db.execute(
+        "UPDATE interview_slots SET start_at = '2099-01-01T10:00:00Z', end_at = '2099-01-01T10:30:00Z' WHERE id = ?",
+        (acme_slot,),
+    )
+    login("beta")
+    assert post_slot(
+        client, ids["open_role"], f"2099-01-01T{start}", f"2099-01-01T{end}",
+    ).status_code == 302
+    beta_slot = db.execute("SELECT id FROM interview_slots WHERE employer_id = ?", (ids["beta"],)).fetchone()["id"]
+    beta_application = db.execute(
+        "INSERT INTO applications(candidate_id, job_id, status, created_at) VALUES (?, ?, 'Interviewing', '')",
+        (ids["bob"], ids["open_role"]),
+    ).lastrowid
+
+    login("bob")
+    assert client.post(f"/candidate/applications/{ids['bob_backend']}/book/{acme_slot}").status_code == 302
+    response = client.post(f"/candidate/applications/{beta_application}/book/{beta_slot}")
+    assert response.status_code == expected
+    if expected == 409:
+        assert "Candidate already has an overlapping interview booking" in response.text
+        assert db.execute("SELECT 1 FROM bookings WHERE slot_id = ?", (beta_slot,)).fetchone() is None
 
 
 @pytest.mark.parametrize(
@@ -189,6 +234,30 @@ def test_form_memory_limit_tracks_content_length(tmp_path, monkeypatch):
     assert override.config["MAX_FORM_MEMORY_SIZE"] == 1024
 
 
+@pytest.mark.parametrize("character", ["\n", "\U0001f600"])
+def test_resume_at_utf8_limit_round_trips_with_browser_line_endings(client, login, db, ids, character):
+    login("bob")
+    path = f"/candidate/resume/{ids['bob']}"
+    resume = character * (300_000 // len(character.encode("utf-8")))
+    assert client.post(path, data={"resume_text": resume}).status_code == 302
+
+    page = client.get(path).text
+    textarea = re.search(r'<textarea name="resume_text"[^>]*>\n(.*?)</textarea>', page, re.S)
+    assert textarea is not None
+    browser_value = unescape(textarea[1]).replace("\n", "\r\n")
+    with client.session_transaction() as session:
+        token = session["_csrf_token"]
+    body = urlencode({"csrf_token": token, "resume_text": browser_value})
+    assert len(body.encode("ascii")) < 2 * 1024 * 1024
+    assert client.post(path, data=body, content_type="application/x-www-form-urlencoded").status_code == 302
+
+    response = client.post(path, data={"resume_text": resume + "x"})
+    assert response.status_code == 400
+    assert "Resume is too long" in response.text
+    stored = db.execute("SELECT resume_text FROM candidate_profiles WHERE user_id = ?", (ids["bob"],)).fetchone()[0]
+    assert stored == browser_value
+
+
 @pytest.mark.parametrize(
     "username,path,field",
     [
@@ -228,6 +297,19 @@ def test_multipart_resume_rejects_surrogate_but_allows_replacement_character(cli
         assert response.status_code == expected
 
 
+@pytest.mark.parametrize("first_value", ["%EF%BF%BD", "%25"])
+def test_urlencoded_resume_checks_later_matching_fields_for_surrogates(client, login, ids, first_value):
+    login("bob")
+    path = f"/candidate/resume/{ids['bob']}"
+    content_type = "application/x-www-form-urlencoded"
+    assert client.post(path, data=f"resume_text={first_value}", content_type=content_type).status_code == 302
+    response = client.post(
+        path, data=f"resume_text={first_value}&resume_text=%ED%A0%80", content_type=content_type,
+    )
+    assert response.status_code == 400
+    assert "valid Unicode and no NUL" in response.text
+
+
 def test_resume_textarea_preserves_leading_lines_and_literal_percent_text(client, login, db, ids):
     login("bob")
     path = f"/candidate/resume/{ids['bob']}"
@@ -262,6 +344,87 @@ def test_bookable_slot_rows_supply_timestamp_and_expiry_controls(client, login, 
     assert 'slot.status.textContent = "Expired"' in script
     assert "slot.button.disabled = true" in script
     assert "setTimeout(update," in script
+
+
+def test_employer_future_slot_supplies_expiry_markers_and_delete_action(client, login, db, ids):
+    login("acme")
+    slot_id = db.execute(
+        "SELECT id FROM interview_slots WHERE start_at = '2099-01-01T10:00:00+00:00'",
+    ).fetchone()["id"]
+    page = client.get("/employer/").text
+    row = re.search(r'<tr data-slot-start="2099-01-01T10:00:00\+00:00">(.*?)</tr>', page, re.S)
+    assert row is not None
+    assert 'data-slot-status aria-live="polite">Available' in row[1]
+    assert f'action="/employer/slots/{slot_id}/delete"' in row[1]
+    assert 'type="submit">Delete</button>' in row[1]
+    assert "data-slot-book" not in row[1]
+
+
+def test_slot_expiry_updates_employer_status_and_preserves_delete():
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("JavaScript execution requires Node.js")
+    app_js = Path(__file__).resolve().parents[2] / "recruiting" / "static" / "app.js"
+    result = subprocess.run(
+        [node, "-", str(app_js)],
+        input="""
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const vm = require("node:vm");
+const start = "2099-01-01T10:00:00+00:00";
+const startMs = Date.parse(start);
+let now = startMs - 1000;
+let tick;
+const status = () => ({ textContent: "Available", classList: { remove() {} } });
+const employerStatus = status();
+const candidateStatus = status();
+const deleteButton = { disabled: false };
+const bookButton = { disabled: false };
+const row = (state, buttons) => ({
+  dataset: { slotStart: start },
+  querySelector: (selector) => selector === "[data-slot-status]" ? state : buttons[selector]
+});
+const rows = [
+  row(employerStatus, { 'button[type="submit"]': deleteButton }),
+  row(candidateStatus, { 'button[type="submit"]': bookButton, "[data-slot-book]": bookButton })
+];
+const document = {
+  querySelectorAll: () => rows,
+  querySelector: () => null,
+  addEventListener: (event, callback) => {
+    if (event === "DOMContentLoaded") callback();
+  }
+};
+vm.runInNewContext(fs.readFileSync(process.argv[2], "utf8"), {
+  document, window: { addEventListener() {} },
+  Date: { parse: Date.parse, now: () => now },
+  clearTimeout() {},
+  setTimeout(callback, delay) {
+    assert.equal(delay, 1000);
+    tick = callback;
+  }
+});
+assert.equal(employerStatus.textContent, "Available");
+now = startMs;
+tick();
+assert.equal(employerStatus.textContent, "Expired");
+assert.equal(candidateStatus.textContent, "Expired");
+assert.equal(deleteButton.disabled, false);
+assert.equal(bookButton.disabled, true);
+""",
+        capture_output=True,
+        text=True,
+        timeout=10,
+        check=False,
+    )
+    assert result.returncode == 0, result.stderr
+
+
+@pytest.mark.parametrize("digit", ["١", "１"])
+def test_url_integer_ids_reject_non_ascii_digits(client, login, digit):
+    login("bob")
+    assert client.get("/candidate/jobs/1").status_code == 200
+    assert client.get(f"/candidate/jobs/{digit}").status_code == 404
 
 
 @pytest.mark.parametrize("malformed", ["0_1", "１", "١", "+1", " 1"])

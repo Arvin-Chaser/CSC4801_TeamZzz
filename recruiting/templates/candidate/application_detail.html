@@ -21,7 +21,7 @@
             <strong>{{ slot.start_at|localrange(slot.end_at) }}</strong>
             <div class="muted" data-slot-status aria-live="polite">30-minute interview slot</div>
           </div>
-          <button class="button small" type="submit">Book</button>
+          <button class="button small" data-slot-book type="submit">Book</button>
         </form>
       {% else %}<p class="muted">No available interview slots for this employer.</p>{% endfor %}
     </div>

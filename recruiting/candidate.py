@@ -12,6 +12,7 @@ from .matching import explain_skill_match, rank_jobs, skills_from_json, skills_t
 from .services import DomainError, apply_to_job, book_slot, iso_utc, search_jobs, utc_now
 
 bp = Blueprint("candidate", __name__, url_prefix="/candidate")
+RESUME_MAX_UTF8_BYTES = 300_000
 
 
 def _candidate_skills(db, user_id: int) -> list[str]:
@@ -132,6 +133,10 @@ def resume(candidate_id: int):
 
     if request.method == "POST":
         resume_text = form_text("resume_text")
+        # Browsers send CRLF for each textarea newline, which costs six encoded bytes.
+        normalized = resume_text.replace("\r\n", "\n").replace("\r", "\n")
+        if len(normalized.encode("utf-8")) > RESUME_MAX_UTF8_BYTES:
+            abort(400, description="Resume is too long")
         with transaction(db):
             cursor = db.execute(
                 "UPDATE candidate_profiles SET resume_text = ? WHERE user_id = ?",
@@ -235,40 +240,41 @@ def application_detail(application_id: int):
     if not is_valid_db_id(application_id):
         abort(404, description="Application not found")
     db = get_db()
-    application = db.execute(
-        """
-        SELECT a.id, a.candidate_id, a.status, a.job_id,
-               j.title, j.description, j.employer_id, c.company_name,
-               s.start_at AS booked_start, s.end_at AS booked_end
-        FROM applications AS a
-        JOIN jobs AS j ON j.id = a.job_id
-        JOIN company_profiles AS c ON c.user_id = j.employer_id
-        LEFT JOIN bookings AS b ON b.application_id = a.id
-        LEFT JOIN interview_slots AS s ON s.id = b.slot_id
-        WHERE a.id = ?
-        """,
-        (application_id,),
-    ).fetchone()
-    if application is None:
-        abort(404, description="Application not found")
-    if application["candidate_id"] != g.user["id"]:
-        abort(403, description="Forbidden")
-
-    available = []
-    if application["status"] == "Interviewing" and application["booked_start"] is None:
-        now_text = iso_utc(utc_now().astimezone(timezone.utc))
-        available = db.execute(
+    with transaction(db):
+        application = db.execute(
             """
-            SELECT s.id, s.start_at, s.end_at
-            FROM interview_slots AS s
-            LEFT JOIN bookings AS b ON b.slot_id = s.id
-            WHERE s.employer_id = ?
-              AND s.start_at > ?
-              AND b.id IS NULL
-            ORDER BY s.start_at, s.id
+            SELECT a.id, a.candidate_id, a.status, a.job_id,
+                   j.title, j.description, j.employer_id, c.company_name,
+                   s.start_at AS booked_start, s.end_at AS booked_end
+            FROM applications AS a
+            JOIN jobs AS j ON j.id = a.job_id
+            JOIN company_profiles AS c ON c.user_id = j.employer_id
+            LEFT JOIN bookings AS b ON b.application_id = a.id
+            LEFT JOIN interview_slots AS s ON s.id = b.slot_id
+            WHERE a.id = ?
             """,
-            (application["employer_id"], now_text),
-        ).fetchall()
+            (application_id,),
+        ).fetchone()
+        if application is None:
+            abort(404, description="Application not found")
+        if application["candidate_id"] != g.user["id"]:
+            abort(403, description="Forbidden")
+
+        available = []
+        if application["status"] == "Interviewing" and application["booked_start"] is None:
+            now_text = iso_utc(utc_now().astimezone(timezone.utc))
+            available = db.execute(
+                """
+                SELECT s.id, s.start_at, s.end_at
+                FROM interview_slots AS s
+                LEFT JOIN bookings AS b ON b.slot_id = s.id
+                WHERE s.employer_id = ?
+                  AND s.start_at > ?
+                  AND b.id IS NULL
+                ORDER BY s.start_at, s.id
+                """,
+                (application["employer_id"], now_text),
+            ).fetchall()
 
     return render_template(
         "candidate/application_detail.html",

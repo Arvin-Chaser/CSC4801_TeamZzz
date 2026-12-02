@@ -71,13 +71,13 @@ def test_fp_sched_1_autofill_change_event_in_browser_timezone(zone):
         ("0096-02-29T23:45", "0096-03-01T00:15"),
         ("9999-12-31T23:29", "9999-12-31T23:59"),
         ("9999-12-31T23:45", ""),
-        ("2027-02-30T01:45", ""),
-        ("2027-13-01T01:45", ""),
-        ("2027-03-14T24:00", ""),
-        ("2027-03-14T01:60", ""),
-        ("0000-01-01T00:00", ""),
-        ("2027-03-14T01:45Z", ""),
-        ("", ""),
+        ("2027-02-30T01:45", None),
+        ("2027-13-01T01:45", None),
+        ("2027-03-14T24:00", None),
+        ("2027-03-14T01:60", None),
+        ("0000-01-01T00:00", None),
+        ("2027-03-14T01:45Z", None),
+        ("", None),
     ]
     app_js = Path(__file__).resolve().parents[2] / "recruiting" / "static" / "app.js"
     result = subprocess.run(
@@ -99,7 +99,8 @@ const inputs = {
 };
 const document = {
   addEventListener: (type, callback) => handlers.set(type, callback),
-  querySelector: (selector) => inputs[selector]
+  querySelector: (selector) => inputs[selector],
+  querySelectorAll: () => []
 };
 vm.runInNewContext(fs.readFileSync(path, "utf8"), { document });
 handlers.get("DOMContentLoaded")();
@@ -109,7 +110,7 @@ for (const [value, expected] of JSON.parse(cases)) {
   handlers.get("input")?.();
   assert.equal(end.value, "existing end");
   handlers.get("change")();
-  assert.equal(end.value, expected || "existing end", value);
+  assert.equal(end.value, expected ?? "existing end", value);
   console.log(`${value} -> ${expected || '""'}`);
 }
 """,

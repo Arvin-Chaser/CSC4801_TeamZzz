@@ -58,7 +58,7 @@
       <thead><tr><th>Source job</th><th>Window (Asia/Shanghai)</th><th>State</th><th>Booked by</th><th></th></tr></thead>
       <tbody>
       {% for slot in slots %}
-        <tr>
+        <tr{% if not slot.application_id and not slot.is_expired %} data-slot-start="{{ slot.start_at }}"{% endif %}>
           <td>{{ slot.title }}</td>
           <td>{{ slot.start_at|localrange(slot.end_at) }}</td>
           <td>
@@ -67,7 +67,7 @@
             {% elif slot.is_expired %}
               <span class="pill">Expired</span>
             {% else %}
-              <span class="pill status-accepted">Available</span>
+              <span class="pill status-accepted" data-slot-status aria-live="polite">Available</span>
             {% endif %}
           </td>
           <td>

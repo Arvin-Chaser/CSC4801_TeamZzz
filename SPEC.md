@@ -198,9 +198,10 @@ Form times are interpreted in **Asia/Shanghai** unless they already carry an exp
 4. status is `Interviewing` (`409`);
 5. slot remains in the future (`409`);
 6. application has no booking (`409`);
-7. slot has no booking (`409`, exact message `Slot already booked`).
+7. slot has no booking (`409`, exact message `Slot already booked`);
+8. candidate has no overlapping booking across employers (`409`, exact message `Candidate already has an overlapping interview booking`).
 
-The insert is additionally protected by `UNIQUE(application_id)` and `UNIQUE(slot_id)` in SQLite. A losing concurrent booking attempt returns HTTP `409` with the exact message **Slot already booked**. Updating an application status (`services.update_application_status`, also inside `BEGIN IMMEDIATE`) never removes an existing booking.
+The insert is additionally protected by `UNIQUE(application_id)` and `UNIQUE(slot_id)` in SQLite. When two candidates race for one slot, the losing attempt returns HTTP `409` with **Slot already booked**. When one application races for two slots, the losing attempt returns HTTP `409` with **Application already has interview booking**. Updating an application status (`services.update_application_status`, also inside `BEGIN IMMEDIATE`) never removes an existing booking.
 
 `services.delete_slot` and `services.delete_job` acquire `BEGIN IMMEDIATE` before checking ownership and dependent records so concurrent applications or bookings are observed under the write lock and return `409` while preserving existing records.
 

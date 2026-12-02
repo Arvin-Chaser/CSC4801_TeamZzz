@@ -9,6 +9,7 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 
 from flask import Flask, abort, g, jsonify, redirect, render_template, request, session
+from werkzeug.routing import IntegerConverter
 
 from . import db
 from .demo_guard import WRITE_METHODS, install_demo_guard
@@ -16,6 +17,10 @@ from .forms import FormRequest
 
 
 APP_TZ = ZoneInfo("Asia/Shanghai")
+
+
+class ASCIIIntegerConverter(IntegerConverter):
+    regex = r"[0-9]+"
 
 
 def get_csrf_token() -> str:
@@ -34,6 +39,7 @@ def _as_local_datetime(value: str) -> datetime:
 
 def create_app(test_config: dict | None = None) -> Flask:
     app = Flask(__name__, instance_relative_config=True)
+    app.url_map.converters["int"] = ASCIIIntegerConverter
     app.request_class = FormRequest
     default_db = Path(os.environ.get("DATABASE_PATH", Path(app.instance_path) / "recruiting.sqlite3"))
     app.config.from_mapping(

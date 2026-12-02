@@ -260,6 +260,21 @@ def book_slot(conn, candidate_id: int, application_id: int, slot_id: int, *, now
             if existing_slot:
                 raise DomainError("Slot already booked", 409)
 
+            overlap = conn.execute(
+                """
+                SELECT 1 FROM bookings AS b
+                JOIN applications AS a ON a.id = b.application_id
+                JOIN interview_slots AS s ON s.id = b.slot_id
+                WHERE a.candidate_id = ?
+                  AND replace(s.start_at, 'Z', '+00:00') < ?
+                  AND replace(s.end_at, 'Z', '+00:00') > ?
+                LIMIT 1
+                """,
+                (candidate_id, slot["end_at"].replace("Z", "+00:00"), slot["start_at"].replace("Z", "+00:00")),
+            ).fetchone()
+            if overlap:
+                raise DomainError("Candidate already has an overlapping interview booking", 409)
+
             cursor = conn.execute(
                 "INSERT INTO bookings(application_id, slot_id, booked_at) VALUES (?, ?, ?)",
                 (application_id, slot_id, iso_utc(current_now)),

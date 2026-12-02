@@ -225,25 +225,26 @@ def application_ai_insight(application_id: int):
     if not is_valid_db_id(application_id):
         abort(404, description="Application not found")
     db = get_db()
-    row = db.execute(
-        """
-        SELECT a.id, a.job_id, a.status,
-               j.employer_id, j.title, j.description, j.required_skills_json,
-               p.display_name, p.skills_json
-        FROM applications AS a
-        JOIN jobs AS j ON j.id = a.job_id
-        JOIN candidate_profiles AS p ON p.user_id = a.candidate_id
-        WHERE a.id = ?
-        """,
-        (application_id,),
-    ).fetchone()
-    if row is None:
-        abort(404, description="Application not found")
-    if row["employer_id"] != g.user["id"]:
-        abort(403, description="Forbidden")
+    with transaction(db):
+        row = db.execute(
+            """
+            SELECT a.id, a.job_id, a.status,
+                   j.employer_id, j.title, j.description, j.required_skills_json,
+                   p.display_name, p.skills_json
+            FROM applications AS a
+            JOIN jobs AS j ON j.id = a.job_id
+            JOIN candidate_profiles AS p ON p.user_id = a.candidate_id
+            WHERE a.id = ?
+            """,
+            (application_id,),
+        ).fetchone()
+        if row is None:
+            abort(404, description="Application not found")
+        if row["employer_id"] != g.user["id"]:
+            abort(403, description="Forbidden")
 
-    job = _owned_job_or_error(row["job_id"])
-    ranked = rank_applicants(db, row["job_id"])
+        job = _owned_job_or_error(row["job_id"])
+        ranked = rank_applicants(db, row["job_id"])
     insight = generate_employer_insight(
         config=current_app.config,
         job_title=row["title"],

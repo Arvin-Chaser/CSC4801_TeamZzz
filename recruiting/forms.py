@@ -18,12 +18,13 @@ class FormRequest(Request):
 
 
 def _has_encoded_surrogate(name, value):
-    if request.mimetype == "application/x-www-form-urlencoded" and "%" in value:
+    if request.mimetype == "application/x-www-form-urlencoded" and ("\ufffd" in value or "%" in value):
         field_name = name.encode()
         for pair in request.get_data().split(b"&"):
             key, _, raw = pair.partition(b"=")
             if unquote_to_bytes(key.replace(b"+", b" ")) == field_name:
-                return UTF8_SURROGATE.search(unquote_to_bytes(raw)) is not None
+                if UTF8_SURROGATE.search(unquote_to_bytes(raw)):
+                    return True
     if request.mimetype == "multipart/form-data" and "\ufffd" in value:
         raw = request.get_data()
         if UTF8_SURROGATE.search(raw):
