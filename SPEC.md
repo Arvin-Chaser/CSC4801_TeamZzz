@@ -38,6 +38,7 @@ Jinja templates render the browser UI with automatic HTML escaping. A minimal ex
 users
  +-- 1:1 candidate_profiles
  +-- 1:1 company_profiles
+ +-- 1:* user_sessions
 
 users(Employer) 1 --- * jobs
 users(Candidate) 1 -- * applications * -- 1 jobs
@@ -50,6 +51,8 @@ applications 1 ----- 0..1 bookings 0..1 ----- 1 interview_slots
 - `users(id, username, password_hash, role, created_at)`
   - `username` unique.
   - `role` database check: only `Candidate` or `Employer`.
+- `user_sessions(session_id, user_id, created_at, revoked_at)`
+  - server-side session lifecycle table tied to `users(id)` (`ON DELETE CASCADE`); active sessions have `revoked_at IS NULL`.
 - `candidate_profiles(user_id, display_name, skills_json, resume_text)`
   - `user_id` is the owning Candidate.
   - `skills_json` stores a JSON array of cleaned display skill strings.
@@ -73,6 +76,7 @@ Foreign keys (`PRAGMA foreign_keys = ON`), `PRAGMA busy_timeout = 5000`, and `PR
 
 Passwords are generated with Werkzeug's established `scrypt` password hashing. Registration enforces non-whitespace passwords between 8 and 128 characters. Password hashes never leave backend/database logic.
 When a username is not found, login verifies the submitted password against a precomputed dummy `scrypt` hash so both credential failure paths perform comparable work.
+`POST /auth/login` enforces always-on sliding-window failed-login rate limits independently per normalized username (`LOGIN_MAX_FAILURES_PER_USER`, default 5) and per client IP (`LOGIN_MAX_FAILURES_PER_IP`, default 10) within `LOGIN_RATE_LIMIT_WINDOW_SECONDS` (default 300s), returning HTTP `429` with `Retry-After` and `Cache-Control: no-store`. Failures for unknown and existing usernames are counted identically. A successful login clears only the authenticated username's counter and never resets the per-IP counter. Outside `DEMO_MODE`, the client IP comes strictly from `request.remote_addr`.
 
 On login, the server creates a fresh random session ID in `user_sessions`. The signed cookie stores that ID, `user_id`, and a fresh CSRF token. A `before_app_request` hook reloads `id`, `username`, and `role` only when the cookie matches an active session for that user. Sign-out revokes the current session before clearing the cookie. Successful re-login revokes the previous session from that client and issues a new ID. Other clients' sessions remain active.
 
@@ -212,6 +216,7 @@ Jinja autoescaping remains enabled across all templates (including applicant res
 - `X-Frame-Options: DENY`
 - `Referrer-Policy: strict-origin-when-cross-origin`
 - `Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; form-action 'self'; frame-ancestors 'none'; base-uri 'self'`
+- `Cache-Control: no-store` on authenticated responses and authentication routes (`/auth/login`, `/auth/register`, `/auth/logout`)
 
 ### Passwords, sessions, and server defaults
 

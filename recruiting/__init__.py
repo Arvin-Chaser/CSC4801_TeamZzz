@@ -42,6 +42,9 @@ def create_app(test_config: dict | None = None) -> Flask:
         SESSION_COOKIE_SAMESITE="Lax",
         SESSION_COOKIE_SECURE=os.environ.get("SESSION_COOKIE_SECURE", "").strip().lower()
         in {"1", "true", "yes", "on"},
+        LOGIN_MAX_FAILURES_PER_USER=int(os.environ.get("LOGIN_MAX_FAILURES_PER_USER", "5")),
+        LOGIN_MAX_FAILURES_PER_IP=int(os.environ.get("LOGIN_MAX_FAILURES_PER_IP", "10")),
+        LOGIN_RATE_LIMIT_WINDOW_SECONDS=int(os.environ.get("LOGIN_RATE_LIMIT_WINDOW_SECONDS", "300")),
         DEMO_LOGIN_PER_MINUTE=int(os.environ.get("DEMO_LOGIN_PER_MINUTE", "20")),
         DEMO_REGISTER_PER_MINUTE=int(os.environ.get("DEMO_REGISTER_PER_MINUTE", "8")),
         DEMO_WRITE_PER_MINUTE=int(os.environ.get("DEMO_WRITE_PER_MINUTE", "60")),
@@ -65,13 +68,14 @@ def create_app(test_config: dict | None = None) -> Flask:
     Path(app.config["DATABASE"]).parent.mkdir(parents=True, exist_ok=True)
     db.init_app(app)
 
-    from .auth import bp as auth_bp
+    from .auth import bp as auth_bp, init_login_rate_limiter
     from .candidate import bp as candidate_bp
     from .employer import bp as employer_bp
 
     app.register_blueprint(auth_bp)
     app.register_blueprint(candidate_bp)
     app.register_blueprint(employer_bp)
+    init_login_rate_limiter(app)
     install_demo_guard(app)
 
     @app.before_request
@@ -123,6 +127,8 @@ def create_app(test_config: dict | None = None) -> Flask:
             "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; "
             "form-action 'self'; frame-ancestors 'none'; base-uri 'self'",
         )
+        if g.get("user") is not None or request.endpoint in {"auth.login", "auth.register", "auth.logout"}:
+            response.headers.setdefault("Cache-Control", "no-store")
         return response
 
     @app.template_filter("localtime")

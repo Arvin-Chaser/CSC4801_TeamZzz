@@ -1,11 +1,15 @@
 from __future__ import annotations
 
+import math
 import secrets
 import sqlite3
+from collections import deque
 from datetime import datetime, timezone
 from functools import wraps
+from threading import Lock
+from time import monotonic
 
-from flask import Blueprint, abort, flash, g, redirect, render_template, request, session, url_for
+from flask import Blueprint, Flask, abort, current_app, flash, g, redirect, render_template, request, session, url_for
 from werkzeug.security import check_password_hash, generate_password_hash
 
 from .db import get_db, is_valid_db_id, transaction
@@ -14,6 +18,114 @@ from .services import iso_utc, utc_now
 bp = Blueprint("auth", __name__, url_prefix="/auth")
 ROLES = ("Candidate", "Employer")
 DUMMY_PASSWORD_HASH = generate_password_hash("dummy-timing-parity-sentinel-not-a-user-password")
+_MAX_TRACKED_KEYS = 4096
+
+
+def init_login_rate_limiter(app: Flask) -> None:
+    app.extensions["login_rate_limiter"] = {
+        "lock": Lock(),
+        "state": {},
+    }
+
+
+def _login_limiter() -> tuple[Lock, dict[tuple[str, str], deque[float]]]:
+    store = current_app.extensions.get("login_rate_limiter")
+    if store is None:
+        init_login_rate_limiter(current_app)
+        store = current_app.extensions["login_rate_limiter"]
+    return store["lock"], store["state"]
+
+
+def _login_client_ip() -> str:
+    if current_app.config.get("DEMO_MODE"):
+        forwarded = (request.headers.get("CF-Connecting-IP") or "").strip()
+        if forwarded:
+            return forwarded
+    return request.remote_addr or "unknown"
+
+
+def _login_rate_config() -> tuple[int, int, int]:
+    max_user = int(current_app.config.get("LOGIN_MAX_FAILURES_PER_USER", 5))
+    max_ip = int(current_app.config.get("LOGIN_MAX_FAILURES_PER_IP", 10))
+    window = int(current_app.config.get("LOGIN_RATE_LIMIT_WINDOW_SECONDS", 300))
+    return max_user, max_ip, window
+
+
+def _prune_bucket(entries: deque[float], cutoff: float) -> None:
+    while entries and entries[0] <= cutoff:
+        entries.popleft()
+
+
+def _check_login_rate_limit(client_ip: str, username: str) -> int | None:
+    max_user, max_ip, window = _login_rate_config()
+    if window <= 0:
+        return None
+    now = monotonic()
+    cutoff = now - window
+    normalized_user = username.strip().lower()
+    checks: list[tuple[tuple[str, str], int]] = []
+    if max_ip > 0:
+        checks.append((("ip", client_ip), max_ip))
+    if max_user > 0 and normalized_user:
+        checks.append((("user", normalized_user), max_user))
+    if not checks:
+        return None
+
+    lock, state = _login_limiter()
+    retry_after = 0
+    with lock:
+        for key, limit in checks:
+            entries = state.get(key)
+            if not entries:
+                continue
+            _prune_bucket(entries, cutoff)
+            if not entries:
+                state.pop(key, None)
+                continue
+            if len(entries) >= limit:
+                remaining = math.ceil(entries[0] + window - now)
+                retry_after = max(retry_after, max(1, remaining))
+    return retry_after or None
+
+
+def _record_login_failure(client_ip: str, username: str) -> None:
+    max_user, max_ip, window = _login_rate_config()
+    if window <= 0:
+        return
+    now = monotonic()
+    cutoff = now - window
+    normalized_user = username.strip().lower()
+    keys: list[tuple[str, str]] = []
+    if max_ip > 0:
+        keys.append(("ip", client_ip))
+    if max_user > 0 and normalized_user:
+        keys.append(("user", normalized_user))
+    if not keys:
+        return
+
+    lock, state = _login_limiter()
+    with lock:
+        for key in keys:
+            entries = state.setdefault(key, deque())
+            _prune_bucket(entries, cutoff)
+            entries.append(now)
+        if len(state) > _MAX_TRACKED_KEYS:
+            stale_keys = [
+                k for k, vals in state.items() if not vals or vals[-1] <= cutoff
+            ]
+            for k in stale_keys:
+                state.pop(k, None)
+
+
+def _clear_user_login_failures(username: str) -> None:
+    # Only reset the authenticated username bucket; never clear the per-IP counter
+    # so a valid login to another account cannot reset IP-level password-spraying limits.
+    normalized_user = username.strip().lower()
+    if not normalized_user:
+        return
+    lock, state = _login_limiter()
+    with lock:
+        state.pop(("user", normalized_user), None)
 
 
 @bp.before_app_request
@@ -139,6 +251,19 @@ def login():
     if request.method == "POST":
         username = request.form.get("username", "").strip()
         password = request.form.get("password", "")
+        client_ip = _login_client_ip()
+        retry_after = _check_login_rate_limit(client_ip, username)
+        if retry_after is not None:
+            return (
+                render_template(
+                    "error.html",
+                    status=429,
+                    message="Too many failed login attempts. Please wait and try again.",
+                ),
+                429,
+                {"Retry-After": str(retry_after), "Cache-Control": "no-store"},
+            )
+
         db = get_db()
         user = db.execute(
             "SELECT id, username, password_hash, role FROM users WHERE username = ?",
@@ -148,8 +273,10 @@ def login():
         candidate_hash = user["password_hash"] if user is not None else DUMMY_PASSWORD_HASH
         password_ok = check_password_hash(candidate_hash, password)
         if user is None or not password_ok:
+            _record_login_failure(client_ip, username)
             flash("Invalid username or password.", "error")
         else:
+            _clear_user_login_failures(username)
             old_session_id = session.get("session_id")
             with transaction(db, immediate=True):
                 now = iso_utc(utc_now())
