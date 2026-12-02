@@ -7,8 +7,10 @@
   <form method="post" class="stack">
     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
     <label>Title<input name="title" value="{{ job.title if job else '' }}" required></label>
-    <label>Description<textarea name="description" rows="9" required>{{ job.description if job else '' }}</textarea></label>
-    <label>Required skills<textarea name="required_skills" rows="2" placeholder="Python, SQL">{{ skills }}</textarea></label>
+    <label>Description<textarea name="description" rows="9" required>
+{{ job.description if job else '' }}</textarea></label>
+    <label>Required skills<textarea name="required_skills" rows="2" placeholder="Python, SQL">
+{{ skills }}</textarea></label>
     <p class="muted">Separate skills with commas, semicolons, or new lines. Leave empty for an open-skills posting (100% baseline score).</p>
     <div class="actions"><button class="button" type="submit">{{ 'Save changes' if job else 'Create job' }}</button></div>
   </form>

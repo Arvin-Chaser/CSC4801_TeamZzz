@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 import sqlite3
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
@@ -9,6 +10,8 @@ from .db import is_valid_db_id, transaction
 
 
 VALID_STATUSES = ("Pending", "Interviewing", "Rejected", "Accepted")
+ISO_DATE = re.compile(r"^[0-9]{4}(?:-?W[0-9]{2}(?:-?[0-9])?|-?[0-9]{2}-?[0-9]{2})")
+ISO_OFFSET = re.compile(r"[+-][0-9]{2}(?::?([0-9]{2}))?(?::?([0-9]{2}))?([.,][0-9]+)?$")
 
 
 @dataclass
@@ -38,8 +41,14 @@ def iso_utc(value: datetime) -> str:
 def parse_local_datetime(value: str) -> datetime:
     if not isinstance(value, str) or not value.strip():
         raise DomainError("Invalid date/time", 400)
+    value = value.strip()
+    date = ISO_DATE.match(value)
+    if date and (offset := ISO_OFFSET.search(value, date.end() + 1)):
+        minutes, seconds, fraction = offset.groups()
+        if int(minutes or 0) >= 60 or int(seconds or 0) >= 60 or fraction:
+            raise DomainError("Invalid date/time", 400)
     try:
-        parsed = datetime.fromisoformat(value.strip())
+        parsed = datetime.fromisoformat(value)
         if parsed.tzinfo is None:
             parsed = parsed.replace(tzinfo=APP_TZ)
         return parsed.astimezone(timezone.utc)
@@ -76,16 +85,18 @@ def apply_to_job(conn, candidate_id: int, job_id: int, *, now=None) -> int:
         raise DomainError("You have already applied to this job", 409) from exc
 
 
-def create_slot(conn, employer_id: int, job_id: int, start_at: datetime, end_at: datetime, *, now=None) -> int:
+def create_slot(
+    conn, employer_id: int, job_id: int, start_at: datetime | str, end_at: datetime | str, *, now=None,
+) -> int:
     if not is_valid_db_id(job_id):
         raise NotFoundError("Job not found")
     with transaction(conn, immediate=True):
-        job = conn.execute("SELECT id, employer_id FROM jobs WHERE id = ?", (job_id,)).fetchone()
-        if job is None:
-            raise NotFoundError("Job not found")
-        if job["employer_id"] != employer_id:
-            raise DomainError("Forbidden", 403)
+        owned_job(conn, employer_id, job_id)
 
+        if isinstance(start_at, str):
+            start_at = parse_local_datetime(start_at)
+        if isinstance(end_at, str):
+            end_at = parse_local_datetime(end_at)
         if start_at.tzinfo is None or end_at.tzinfo is None:
             raise DomainError("Timezone-aware times are required", 400)
         try:
@@ -107,12 +118,26 @@ def create_slot(conn, employer_id: int, job_id: int, start_at: datetime, end_at:
         if start_stored <= current_now:
             raise DomainError("Interview slots must be in the future", 400)
 
+        start_text, end_text = iso_utc(start_stored), iso_utc(end_stored)
+        overlap = conn.execute(
+            """
+            SELECT 1 FROM interview_slots
+            WHERE employer_id = ?
+              AND replace(start_at, 'Z', '+00:00') < ?
+              AND replace(end_at, 'Z', '+00:00') > ?
+            LIMIT 1
+            """,
+            (employer_id, end_text, start_text),
+        ).fetchone()
+        if overlap:
+            raise DomainError("Interview slot overlaps existing availability", 409)
+
         cursor = conn.execute(
             """
             INSERT INTO interview_slots(job_id, employer_id, start_at, end_at)
             VALUES (?, ?, ?, ?)
             """,
-            (job_id, employer_id, iso_utc(start_stored), iso_utc(end_stored)),
+            (job_id, employer_id, start_text, end_text),
         )
         return int(cursor.lastrowid)
 
@@ -135,15 +160,22 @@ def delete_slot(conn, employer_id: int, slot_id: int) -> None:
         conn.execute("DELETE FROM interview_slots WHERE id = ?", (slot_id,))
 
 
+def owned_job(conn, employer_id: int, job_id: int):
+    if not is_valid_db_id(job_id):
+        raise NotFoundError("Job not found")
+    job = conn.execute("SELECT * FROM jobs WHERE id = ?", (job_id,)).fetchone()
+    if job is None:
+        raise NotFoundError("Job not found")
+    if job["employer_id"] != employer_id:
+        raise DomainError("Forbidden", 403)
+    return job
+
+
 def delete_job(conn, employer_id: int, job_id: int) -> None:
     if not is_valid_db_id(job_id):
         raise NotFoundError("Job not found")
     with transaction(conn, immediate=True):
-        job = conn.execute("SELECT id, employer_id FROM jobs WHERE id = ?", (job_id,)).fetchone()
-        if job is None:
-            raise NotFoundError("Job not found")
-        if job["employer_id"] != employer_id:
-            raise DomainError("Forbidden", 403)
+        owned_job(conn, employer_id, job_id)
 
         has_app = conn.execute("SELECT 1 FROM applications WHERE job_id = ? LIMIT 1", (job_id,)).fetchone()
         has_slot = conn.execute("SELECT 1 FROM interview_slots WHERE job_id = ? LIMIT 1", (job_id,)).fetchone()
@@ -227,6 +259,21 @@ def book_slot(conn, candidate_id: int, application_id: int, slot_id: int, *, now
             ).fetchone()
             if existing_slot:
                 raise DomainError("Slot already booked", 409)
+
+            overlap = conn.execute(
+                """
+                SELECT 1 FROM bookings AS b
+                JOIN applications AS a ON a.id = b.application_id
+                JOIN interview_slots AS s ON s.id = b.slot_id
+                WHERE a.candidate_id = ?
+                  AND replace(s.start_at, 'Z', '+00:00') < ?
+                  AND replace(s.end_at, 'Z', '+00:00') > ?
+                LIMIT 1
+                """,
+                (candidate_id, slot["end_at"].replace("Z", "+00:00"), slot["start_at"].replace("Z", "+00:00")),
+            ).fetchone()
+            if overlap:
+                raise DomainError("Candidate already has an overlapping interview booking", 409)
 
             cursor = conn.execute(
                 "INSERT INTO bookings(application_id, slot_id, booked_at) VALUES (?, ?, ?)",

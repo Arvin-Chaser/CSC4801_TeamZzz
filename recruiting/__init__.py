@@ -3,17 +3,24 @@ from __future__ import annotations
 import hmac
 import os
 import secrets
+import sqlite3
 from datetime import datetime
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
 from flask import Flask, abort, g, jsonify, redirect, render_template, request, session
+from werkzeug.routing import IntegerConverter
 
 from . import db
 from .demo_guard import WRITE_METHODS, install_demo_guard
+from .forms import FormRequest
 
 
 APP_TZ = ZoneInfo("Asia/Shanghai")
+
+
+class ASCIIIntegerConverter(IntegerConverter):
+    regex = r"[0-9]+"
 
 
 def get_csrf_token() -> str:
@@ -32,6 +39,8 @@ def _as_local_datetime(value: str) -> datetime:
 
 def create_app(test_config: dict | None = None) -> Flask:
     app = Flask(__name__, instance_relative_config=True)
+    app.url_map.converters["int"] = ASCIIIntegerConverter
+    app.request_class = FormRequest
     default_db = Path(os.environ.get("DATABASE_PATH", Path(app.instance_path) / "recruiting.sqlite3"))
     app.config.from_mapping(
         SECRET_KEY=os.environ.get("SECRET_KEY") or secrets.token_hex(32),
@@ -64,6 +73,7 @@ def create_app(test_config: dict | None = None) -> Flask:
     )
     if test_config:
         app.config.update(test_config)
+    app.config["MAX_FORM_MEMORY_SIZE"] = app.config["MAX_CONTENT_LENGTH"]
 
     Path(app.config["DATABASE"]).parent.mkdir(parents=True, exist_ok=True)
     db.init_app(app)
@@ -145,10 +155,16 @@ def create_app(test_config: dict | None = None) -> Flask:
         if not start:
             return "Not booked"
         try:
-            start_text = _as_local_datetime(start).strftime("%Y-%m-%d %H:%M")
+            local_start = _as_local_datetime(start)
             if not end:
+                start_text = local_start.strftime("%Y-%m-%d %H:%M")
                 return f"{start_text} (Asia/Shanghai)"
-            end_text = _as_local_datetime(end).strftime("%H:%M")
+            local_end = _as_local_datetime(end)
+            time_format = "%H:%M:%S" if local_start.second or local_end.second else "%H:%M"
+            date_format = "%Y-%m-%d "
+            start_text = local_start.strftime(date_format + time_format)
+            end_format = time_format if local_start.date() == local_end.date() else date_format + time_format
+            end_text = local_end.strftime(end_format)
         except (ValueError, OverflowError):
             return f"{start}–{end}" if end else start
         return f"{start_text}–{end_text} (Asia/Shanghai)"
@@ -165,6 +181,21 @@ def create_app(test_config: dict | None = None) -> Flask:
             status=error.code,
             message=getattr(error, "description", "") or error.name,
         ), error.code
+
+    @app.errorhandler(sqlite3.OperationalError)
+    def sqlite_operational_error(error):
+        message = str(error).lower()
+        if "locked" not in message and "busy" not in message:
+            raise error
+        return (
+            render_template(
+                "error.html",
+                status=503,
+                message="Service Unavailable. Please try again shortly.",
+            ),
+            503,
+            {"Retry-After": "1"},
+        )
 
     with app.app_context():
         db.init_db()

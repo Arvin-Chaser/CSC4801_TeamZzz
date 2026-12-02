@@ -19,8 +19,8 @@ def _insert_slot(db, ids, start_at):
 
 def _slot_state(page, slot_id):
     action = f'action="/employer/slots/{slot_id}/delete"'
-    row, = (row for row in re.findall(r"<tr>.*?</tr>", page, re.DOTALL) if action in row)
-    state, = re.findall(r'<span class="pill[^"]*">([^<]+)</span>', row)
+    row, = (row for row in re.findall(r"<tr\b[^>]*>.*?</tr>", page, re.DOTALL) if action in row)
+    state, = re.findall(r'<span class="pill[^"]*"[^>]*>([^<]+)</span>', row)
     return state
 
 

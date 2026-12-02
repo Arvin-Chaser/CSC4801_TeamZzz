@@ -30,7 +30,7 @@ Flask routes
       SQLite DB
 ~~~
 
-Jinja templates render the browser UI with automatic HTML escaping. A minimal external script (`recruiting/static/app.js`) pre-fills the +30-minute end time on the employer slot form without duplicating authorization or validation rules. Business rules remain enforced on the server.
+Jinja templates render the browser UI with automatic HTML escaping. The external script (`recruiting/static/app.js`) pre-fills the employer slot end time and disables booking buttons as displayed slots expire. The server enforces scheduling and authorization rules.
 
 ## Data Model and Relationships
 
@@ -44,6 +44,9 @@ users(Employer) 1 --- * jobs
 users(Candidate) 1 -- * applications * -- 1 jobs
 jobs 1 ------------- * interview_slots
 applications 1 ----- 0..1 bookings 0..1 ----- 1 interview_slots
+
+Runtime state
+login_rate_limits (per normalized username and per client IP)
 ~~~
 
 ### Tables
@@ -71,6 +74,8 @@ applications 1 ----- 0..1 bookings 0..1 ----- 1 interview_slots
   - unique `slot_id` enforces at most one application per slot.
 
 Foreign keys (`PRAGMA foreign_keys = ON`), `PRAGMA busy_timeout = 5000`, and `PRAGMA journal_mode = WAL` are configured per connection.
+
+The `login_rate_limits` runtime state is held per process in `app.extensions["login_rate_limiter"]`. Each bucket holds recent failed-login timestamps keyed by normalized username or client IP. Buckets also cover unknown usernames and have no foreign key to `users`.
 
 ## Authentication and Authorization
 
@@ -173,14 +178,15 @@ Resume text is never an input to the required score.
 
 ## Interview Scheduling and Booking Transaction
 
-Form times are interpreted in **Asia/Shanghai** unless they already carry an explicit timezone offset. Invalid or out-of-range dates (including `OverflowError` on extreme boundary years) are rejected with HTTP `400`. All stored timestamps are UTC ISO 8601 strings truncated to whole seconds.
+Form times are interpreted in **Asia/Shanghai** unless they already carry an explicit timezone offset. Invalid or out-of-range dates, offsets with minutes or seconds of 60 or more, and fractional offsets are rejected with HTTP `400`. All stored timestamps are UTC ISO 8601 strings truncated to whole seconds. Displayed ranges show both times in Asia/Shanghai, include seconds on both ends when either is nonzero, and include the end date when the range crosses midnight.
 
 `services.create_slot` executes inside `BEGIN IMMEDIATE` and validates:
 
-- owning employer exists and owns the selected job (404/403 before 400 date validation at the route layer);
+- the selected job exists and belongs to the employer (404/403 before date validation);
 - both times are timezone-aware and representable in UTC and Asia/Shanghai;
 - end is after start and duration is exactly 30 minutes before and after second-level normalization;
-- normalized start is strictly in the future.
+- normalized start is strictly in the future;
+- no existing slot for the same employer overlaps the new interval, including slots on other jobs and slots with bookings (`409`). Adjacent windows can share an end/start boundary.
 
 `services.apply_to_job` executes inside `BEGIN IMMEDIATE` to check job existence (404) and duplicate application (409) atomically against concurrent job deletion.
 
@@ -192,9 +198,10 @@ Form times are interpreted in **Asia/Shanghai** unless they already carry an exp
 4. status is `Interviewing` (`409`);
 5. slot remains in the future (`409`);
 6. application has no booking (`409`);
-7. slot has no booking (`409`, exact message `Slot already booked`).
+7. slot has no booking (`409`, exact message `Slot already booked`);
+8. candidate has no overlapping booking across employers (`409`, exact message `Candidate already has an overlapping interview booking`).
 
-The insert is additionally protected by `UNIQUE(application_id)` and `UNIQUE(slot_id)` in SQLite. A losing concurrent booking attempt returns HTTP `409` with the exact message **Slot already booked**. Updating an application status (`services.update_application_status`, also inside `BEGIN IMMEDIATE`) never removes an existing booking.
+The insert is additionally protected by `UNIQUE(application_id)` and `UNIQUE(slot_id)` in SQLite. When two candidates race for one slot, the losing attempt returns HTTP `409` with **Slot already booked**. When one application races for two slots, the losing attempt returns HTTP `409` with **Application already has interview booking**. Updating an application status (`services.update_application_status`, also inside `BEGIN IMMEDIATE`) never removes an existing booking.
 
 `services.delete_slot` and `services.delete_job` acquire `BEGIN IMMEDIATE` before checking ownership and dependent records so concurrent applications or bookings are observed under the write lock and return `409` while preserving existing records.
 
