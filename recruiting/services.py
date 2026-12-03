@@ -286,22 +286,51 @@ def book_slot(conn, candidate_id: int, application_id: int, slot_id: int, *, now
         raise DomainError("Slot already booked", 409) from exc
 
 
+_SQLITE_SAFE_LIKE_BYTES = 45000
+_ASCII_LOWER_TABLE = str.maketrans(
+    "ABCDEFGHIJKLMNOPQRSTUVWXYZ",
+    "abcdefghijklmnopqrstuvwxyz",
+)
+
+
 def _escape_like(value: str) -> str:
     return value.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+
+
+def _ascii_lower(value: str) -> str:
+    return value.translate(_ASCII_LOWER_TABLE)
 
 
 def search_jobs(conn, query: str):
     escaped = _escape_like(query)
     pattern = f"%{escaped}%"
-    return conn.execute(
+    if len(pattern.encode("utf-8")) <= _SQLITE_SAFE_LIKE_BYTES:
+        return conn.execute(
+            """
+            SELECT j.id, j.title, j.description, j.required_skills_json, c.company_name
+            FROM jobs AS j
+            JOIN company_profiles AS c ON c.user_id = j.employer_id
+            WHERE j.title LIKE ? ESCAPE '\\' COLLATE NOCASE
+               OR j.description LIKE ? ESCAPE '\\' COLLATE NOCASE
+               OR c.company_name LIKE ? ESCAPE '\\' COLLATE NOCASE
+            ORDER BY j.title COLLATE NOCASE, j.id
+            """,
+            (pattern, pattern, pattern),
+        ).fetchall()
+
+    needle = _ascii_lower(query)
+    rows = conn.execute(
         """
         SELECT j.id, j.title, j.description, j.required_skills_json, c.company_name
         FROM jobs AS j
         JOIN company_profiles AS c ON c.user_id = j.employer_id
-        WHERE j.title LIKE ? ESCAPE '\\' COLLATE NOCASE
-           OR j.description LIKE ? ESCAPE '\\' COLLATE NOCASE
-           OR c.company_name LIKE ? ESCAPE '\\' COLLATE NOCASE
         ORDER BY j.title COLLATE NOCASE, j.id
-        """,
-        (pattern, pattern, pattern),
+        """
     ).fetchall()
+    return [
+        row
+        for row in rows
+        if needle in _ascii_lower(row["title"])
+        or needle in _ascii_lower(row["description"])
+        or needle in _ascii_lower(row["company_name"])
+    ]
