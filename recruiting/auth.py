@@ -196,7 +196,7 @@ def register():
             error = "Username is required."
         elif len(username) > 80:
             error = "Username is too long."
-        elif len(password) < 8 or not password.strip():
+        elif sum(1 for ch in password if not ch.isspace()) < 8:
             error = "Password must be at least 8 non-whitespace characters."
         elif len(password) > 128:
             error = "Password must be at most 128 characters."
