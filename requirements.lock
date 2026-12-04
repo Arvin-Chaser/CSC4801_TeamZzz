@@ -12,6 +12,7 @@ pluggy==1.6.0
 Pygments==2.21.0
 pytest==8.4.2
 tomli==2.4.1
+tzdata==2025.2
 typing_extensions==4.16.0
 waitress==3.0.2
 Werkzeug==3.1.8

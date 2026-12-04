@@ -11,7 +11,7 @@ def normalize_skills(values: str | Iterable[str] | None) -> list[str]:
     if values is None:
         return []
     if isinstance(values, str):
-        source = re.split(r"[,;\n]", values)
+        source = re.split(r"[,;\r\n]", values)
     else:
         source = list(values)
 

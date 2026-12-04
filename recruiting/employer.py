@@ -7,7 +7,7 @@ from flask import Blueprint, abort, current_app, flash, g, redirect, render_temp
 from .ai_advisor import generate_employer_insight
 from .auth import role_required
 from .db import get_db, is_valid_db_id, transaction
-from .forms import form_text
+from .forms import form_single_line_text, form_text
 from .matching import rank_applicants, skills_from_json, skills_to_json
 from .services import (
     DomainError,
@@ -32,7 +32,7 @@ def _owned_job_or_error(job_id: int):
 
 
 def _job_fields():
-    title = form_text("title").strip()
+    title = form_single_line_text("title", "Job title")
     description = form_text("description").strip()
     if not title or not description:
         abort(400, description="Job title and description are required")
@@ -76,12 +76,14 @@ def dashboard():
             SELECT s.*, j.title,
                    b.application_id,
                    p.display_name AS booked_candidate_name,
+                   u.username AS booked_candidate_username,
                    aj.title AS booked_job_title
             FROM interview_slots s
             JOIN jobs j ON j.id = s.job_id
             LEFT JOIN bookings b ON b.slot_id = s.id
             LEFT JOIN applications a ON a.id = b.application_id
             LEFT JOIN candidate_profiles p ON p.user_id = a.candidate_id
+            LEFT JOIN users u ON u.id = a.candidate_id
             LEFT JOIN jobs aj ON aj.id = a.job_id
             WHERE s.employer_id = ?
             ORDER BY s.start_at, s.id
@@ -117,7 +119,7 @@ def company():
         with transaction(db, immediate=True):
             if db.execute("SELECT 1 FROM company_profiles WHERE user_id = ?", (g.user["id"],)).fetchone() is None:
                 abort(404, description="Company profile not found")
-            company_name = form_text("company_name").strip()
+            company_name = form_single_line_text("company_name", "Company name")
             description = form_text("description")
             if not company_name:
                 abort(400, description="Company name is required")

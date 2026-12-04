@@ -73,6 +73,7 @@
           <td>
             {% if slot.application_id %}
               <strong>{{ slot.booked_candidate_name }}</strong>
+              {% if slot.booked_candidate_username %} <span class="muted">({{ slot.booked_candidate_username }})</span>{% endif %}
               {% if slot.booked_job_title %}<br><span class="muted">{{ slot.booked_job_title }}</span>{% endif %}
             {% else %}
               <span class="muted">—</span>

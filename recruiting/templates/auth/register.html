@@ -5,7 +5,7 @@
   <h1>Create an account</h1>
   <form method="post" class="stack">
     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-    <label>Username<input name="username" maxlength="80" autocomplete="username" required></label>
+    <label>Username<input name="username" autocomplete="username" required></label>
     <label>Password<input type="password" name="password" minlength="8" autocomplete="new-password" required></label>
     <label>Role
       <select name="role" required>
