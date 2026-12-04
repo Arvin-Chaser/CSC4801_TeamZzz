@@ -7,7 +7,7 @@ from flask import Blueprint, abort, current_app, flash, g, redirect, render_temp
 from .ai_advisor import generate_candidate_insight
 from .auth import role_required
 from .db import get_db, is_valid_db_id, transaction
-from .forms import form_text
+from .forms import form_single_line_text, form_text
 from .matching import explain_skill_match, rank_jobs, skills_from_json, skills_to_json
 from .services import DomainError, apply_to_job, book_slot, iso_utc, search_jobs, utc_now
 
@@ -94,7 +94,7 @@ def profile():
         with transaction(db, immediate=True):
             if db.execute("SELECT 1 FROM candidate_profiles WHERE user_id = ?", (g.user["id"],)).fetchone() is None:
                 abort(404, description="Candidate profile not found")
-            display_name = form_text("display_name").strip()
+            display_name = form_single_line_text("display_name", "Display name")
             if not display_name:
                 abort(400, description="Display name is required")
             skills_json = skills_to_json(form_text("skills"))
