@@ -227,6 +227,15 @@ def book_slot(conn, candidate_id: int, application_id: int, slot_id: int, *, now
                 raise NotFoundError("Application not found")
             if application["candidate_id"] != candidate_id:
                 raise DomainError("Forbidden", 403)
+            if application["status"] != "Interviewing":
+                raise DomainError("Application must be Interviewing", 409)
+
+            existing_application = conn.execute(
+                "SELECT 1 FROM bookings WHERE application_id = ?",
+                (application_id,),
+            ).fetchone()
+            if existing_application:
+                raise DomainError("Application already has interview booking", 409)
 
             if not is_valid_db_id(slot_id):
                 raise NotFoundError("Interview slot not found")
@@ -242,17 +251,9 @@ def book_slot(conn, candidate_id: int, application_id: int, slot_id: int, *, now
                 raise NotFoundError("Interview slot not found")
             if slot["employer_id"] != application["employer_id"]:
                 raise DomainError("Slot does not belong to this application", 403)
-            if application["status"] != "Interviewing":
-                raise DomainError("Application must be Interviewing", 409)
             if datetime.fromisoformat(slot["start_at"]).astimezone(timezone.utc) <= current_now:
                 raise DomainError("Interview slot is no longer in the future", 409)
 
-            existing_application = conn.execute(
-                "SELECT 1 FROM bookings WHERE application_id = ?",
-                (application_id,),
-            ).fetchone()
-            if existing_application:
-                raise DomainError("Application already has interview booking", 409)
             existing_slot = conn.execute(
                 "SELECT 1 FROM bookings WHERE slot_id = ?",
                 (slot_id,),
@@ -304,7 +305,7 @@ def _ascii_lower(value: str) -> str:
 def search_jobs(conn, query: str):
     escaped = _escape_like(query)
     pattern = f"%{escaped}%"
-    if len(pattern.encode("utf-8")) <= _SQLITE_SAFE_LIKE_BYTES:
+    if "\x00" not in query and len(pattern.encode("utf-8")) <= _SQLITE_SAFE_LIKE_BYTES:
         return conn.execute(
             """
             SELECT j.id, j.title, j.description, j.required_skills_json, c.company_name

@@ -72,17 +72,18 @@ def dashboard():
 def search():
     db = get_db()
     query = request.args.get("q", "")
-    candidate_skills = _candidate_skills(db, g.user["id"])
+    with transaction(db):
+        candidate_skills = _candidate_skills(db, g.user["id"])
+        matched_rows = search_jobs(db, query) if query else []
     rows = []
-    if query:
-        for row in search_jobs(db, query):
-            item = dict(row)
-            item["required_skills"] = skills_from_json(item.pop("required_skills_json"))
-            breakdown = explain_skill_match(candidate_skills, item["required_skills"])
-            item["match_score"] = breakdown["score"]
-            item["matched_skills"] = breakdown["matched_skills"]
-            item["missing_skills"] = breakdown["missing_skills"]
-            rows.append(item)
+    for row in matched_rows:
+        item = dict(row)
+        item["required_skills"] = skills_from_json(item.pop("required_skills_json"))
+        breakdown = explain_skill_match(candidate_skills, item["required_skills"])
+        item["match_score"] = breakdown["score"]
+        item["matched_skills"] = breakdown["matched_skills"]
+        item["missing_skills"] = breakdown["missing_skills"]
+        rows.append(item)
     return render_template("candidate/search.html", query=query, jobs=rows)
 
 
@@ -154,9 +155,10 @@ def resume(candidate_id: int):
 @role_required("Candidate")
 def job_detail(job_id: int):
     db = get_db()
-    job, required_skills, _candidate_skills, breakdown, applied = _load_job_detail_context(
-        db, g.user["id"], job_id
-    )
+    with transaction(db):
+        job, required_skills, _candidate_skills, breakdown, applied = _load_job_detail_context(
+            db, g.user["id"], job_id
+        )
     return render_template(
         "candidate/job_detail.html",
         job=job,
@@ -171,17 +173,18 @@ def job_detail(job_id: int):
 @role_required("Candidate")
 def job_ai_insight(job_id: int):
     db = get_db()
-    job, required_skills, candidate_skills, breakdown, applied = _load_job_detail_context(
-        db, g.user["id"], job_id
-    )
     include_resume = request.form.get("include_resume", "").strip().lower() in {"1", "true", "on", "yes"}
-    resume_text = ""
-    if include_resume:
-        row = db.execute(
-            "SELECT resume_text FROM candidate_profiles WHERE user_id = ?",
-            (g.user["id"],),
-        ).fetchone()
-        resume_text = row["resume_text"] if row else ""
+    with transaction(db):
+        job, required_skills, candidate_skills, breakdown, applied = _load_job_detail_context(
+            db, g.user["id"], job_id
+        )
+        resume_text = ""
+        if include_resume:
+            row = db.execute(
+                "SELECT resume_text FROM candidate_profiles WHERE user_id = ?",
+                (g.user["id"],),
+            ).fetchone()
+            resume_text = row["resume_text"] if row else ""
 
     ai_insight = generate_candidate_insight(
         config=current_app.config,

@@ -6,9 +6,11 @@ import secrets
 import sqlite3
 from datetime import datetime
 from pathlib import Path
+from urllib.parse import urlsplit
 from zoneinfo import ZoneInfo
 
-from flask import Flask, abort, g, jsonify, redirect, render_template, request, session
+from flask import Flask, Response, abort, g, jsonify, redirect, render_template, request, session
+from werkzeug.http import parse_date
 from werkzeug.routing import IntegerConverter
 
 from . import db
@@ -21,6 +23,55 @@ APP_TZ = ZoneInfo("Asia/Shanghai")
 
 class ASCIIIntegerConverter(IntegerConverter):
     regex = r"[0-9]+"
+
+    def to_python(self, value: str) -> int:
+        stripped = value.lstrip("0") or "0"
+        if len(stripped) > 19:
+            return db.SQLITE_MAX_INT + 1
+        return super().to_python(stripped)
+
+
+def _is_valid_http_host(host: str) -> bool:
+    if not host:
+        return True
+    if any(ch in host for ch in ("\r", "\n", "\x00", "/", "\\", "?", "#", "@", " ", "\t")):
+        return False
+    try:
+        parsed = urlsplit(f"http://{host}")
+        _ = parsed.port
+    except (ValueError, OverflowError):
+        return False
+    return bool(parsed.hostname)
+
+
+class _RequestSanitizerMiddleware:
+    def __init__(self, wsgi_app):
+        self.wsgi_app = wsgi_app
+
+    def __call__(self, environ, start_response):
+        host = environ.get("HTTP_HOST")
+        if host and not _is_valid_http_host(host):
+            response = Response(
+                "Invalid Host header.",
+                status=400,
+                mimetype="text/plain",
+                headers={
+                    "X-Content-Type-Options": "nosniff",
+                    "X-Frame-Options": "DENY",
+                    "Referrer-Policy": "strict-origin-when-cross-origin",
+                },
+            )
+            return response(environ, start_response)
+
+        for header_key in ("HTTP_IF_MODIFIED_SINCE", "HTTP_IF_UNMODIFIED_SINCE"):
+            raw_date = environ.get(header_key)
+            if raw_date:
+                try:
+                    parse_date(raw_date)
+                except (OverflowError, ValueError, TypeError):
+                    environ.pop(header_key, None)
+
+        return self.wsgi_app(environ, start_response)
 
 
 def get_csrf_token() -> str:
@@ -200,4 +251,5 @@ def create_app(test_config: dict | None = None) -> Flask:
     with app.app_context():
         db.init_db()
 
+    app.wsgi_app = _RequestSanitizerMiddleware(app.wsgi_app)
     return app

@@ -35,7 +35,7 @@ def test_per_username_limit_blocks_existing_and_unknown_identically(tmp_path, us
         assert resp.status_code == 200
         assert resp.headers.get("Cache-Control") == "no-store"
 
-    blocked = client.post("/auth/login", data={"username": username.upper(), "password": "wrong-password"})
+    blocked = client.post("/auth/login", data={"username": f" {username} ", "password": "wrong-password"})
     assert blocked.status_code == 429
     assert int(blocked.headers["Retry-After"]) >= 1
     assert blocked.headers.get("Cache-Control") == "no-store"
