@@ -26,15 +26,17 @@ def init_login_rate_limiter(app: Flask) -> None:
     app.extensions["login_rate_limiter"] = {
         "lock": Lock(),
         "state": {},
+        "in_flight": {},
     }
 
 
-def _login_limiter() -> tuple[Lock, dict[tuple[str, str], deque[float]]]:
+def _login_limiter() -> tuple[Lock, dict[tuple[str, str], deque[float]], dict[tuple[str, str], int]]:
     store = current_app.extensions.get("login_rate_limiter")
     if store is None:
         init_login_rate_limiter(current_app)
         store = current_app.extensions["login_rate_limiter"]
-    return store["lock"], store["state"]
+    in_flight = store.setdefault("in_flight", {})
+    return store["lock"], store["state"], in_flight
 
 
 def _login_client_ip() -> str:
@@ -57,54 +59,122 @@ def _prune_bucket(entries: deque[float], cutoff: float) -> None:
         entries.popleft()
 
 
-def _check_login_rate_limit(client_ip: str, username: str) -> int | None:
+def _login_rate_checks(client_ip: str, username: str) -> tuple[list[tuple[tuple[str, str], int]], int]:
     max_user, max_ip, window = _login_rate_config()
     if window <= 0:
-        return None
-    now = monotonic()
-    cutoff = now - window
-    normalized_user = username.strip().lower()
+        return [], window
+    # Usernames in SQLite are exact/case-sensitive, so key per-user buckets by trimmed username.
+    normalized_user = username.strip()
     checks: list[tuple[tuple[str, str], int]] = []
     if max_ip > 0:
         checks.append((("ip", client_ip), max_ip))
     if max_user > 0 and normalized_user:
         checks.append((("user", normalized_user), max_user))
+    return checks, window
+
+
+def _check_login_rate_limit(client_ip: str, username: str) -> int | None:
+    checks, window = _login_rate_checks(client_ip, username)
     if not checks:
         return None
+    now = monotonic()
+    cutoff = now - window
 
-    lock, state = _login_limiter()
+    lock, state, in_flight = _login_limiter()
     retry_after = 0
     with lock:
         for key, limit in checks:
             entries = state.get(key)
-            if not entries:
-                continue
-            _prune_bucket(entries, cutoff)
-            if not entries:
-                state.pop(key, None)
-                continue
-            if len(entries) >= limit:
-                remaining = math.ceil(entries[0] + window - now)
+            if entries:
+                _prune_bucket(entries, cutoff)
+                if not entries:
+                    state.pop(key, None)
+                    entries = None
+            recorded = len(entries) if entries else 0
+            pending = in_flight.get(key, 0)
+            if recorded + pending >= limit:
+                remaining = math.ceil(entries[0] + window - now) if entries else 1
                 retry_after = max(retry_after, max(1, remaining))
     return retry_after or None
 
 
+def _acquire_login_slot(client_ip: str, username: str) -> tuple[int | None, list[tuple[str, str]]]:
+    checks, window = _login_rate_checks(client_ip, username)
+    if not checks:
+        return None, []
+    now = monotonic()
+    cutoff = now - window
+
+    lock, state, in_flight = _login_limiter()
+    retry_after = 0
+    with lock:
+        for key, limit in checks:
+            entries = state.get(key)
+            if entries:
+                _prune_bucket(entries, cutoff)
+                if not entries:
+                    state.pop(key, None)
+                    entries = None
+            recorded = len(entries) if entries else 0
+            pending = in_flight.get(key, 0)
+            if recorded + pending >= limit:
+                remaining = math.ceil(entries[0] + window - now) if entries else 1
+                retry_after = max(retry_after, max(1, remaining))
+        if retry_after > 0:
+            return retry_after, []
+        reserved_keys = [key for key, _ in checks]
+        for key in reserved_keys:
+            in_flight[key] = in_flight.get(key, 0) + 1
+        return None, reserved_keys
+
+
+def _release_login_slot(
+    reserved_keys: list[tuple[str, str]],
+    *,
+    username: str,
+    failed: bool,
+    succeeded: bool,
+) -> None:
+    _, _, window = _login_rate_config()
+    now = monotonic()
+    cutoff = now - window
+    normalized_user = username.strip()
+
+    lock, state, in_flight = _login_limiter()
+    with lock:
+        if failed and window > 0:
+            for key in reserved_keys:
+                entries = state.setdefault(key, deque())
+                _prune_bucket(entries, cutoff)
+                entries.append(now)
+            if len(state) > _MAX_TRACKED_KEYS:
+                stale_keys = [
+                    k for k, vals in state.items() if not vals or vals[-1] <= cutoff
+                ]
+                for k in stale_keys:
+                    state.pop(k, None)
+        elif succeeded and normalized_user:
+            # Only reset the authenticated username bucket; never clear the per-IP counter
+            # so a valid login to another account cannot reset IP-level password-spraying limits.
+            state.pop(("user", normalized_user), None)
+
+        for key in reserved_keys:
+            remaining_pending = in_flight.get(key, 0) - 1
+            if remaining_pending > 0:
+                in_flight[key] = remaining_pending
+            else:
+                in_flight.pop(key, None)
+
+
 def _record_login_failure(client_ip: str, username: str) -> None:
-    max_user, max_ip, window = _login_rate_config()
-    if window <= 0:
+    checks, window = _login_rate_checks(client_ip, username)
+    if not checks:
         return
     now = monotonic()
     cutoff = now - window
-    normalized_user = username.strip().lower()
-    keys: list[tuple[str, str]] = []
-    if max_ip > 0:
-        keys.append(("ip", client_ip))
-    if max_user > 0 and normalized_user:
-        keys.append(("user", normalized_user))
-    if not keys:
-        return
+    keys = [key for key, _ in checks]
 
-    lock, state = _login_limiter()
+    lock, state, _ = _login_limiter()
     with lock:
         for key in keys:
             entries = state.setdefault(key, deque())
@@ -121,10 +191,10 @@ def _record_login_failure(client_ip: str, username: str) -> None:
 def _clear_user_login_failures(username: str) -> None:
     # Only reset the authenticated username bucket; never clear the per-IP counter
     # so a valid login to another account cannot reset IP-level password-spraying limits.
-    normalized_user = username.strip().lower()
+    normalized_user = username.strip()
     if not normalized_user:
         return
-    lock, state = _login_limiter()
+    lock, state, _ = _login_limiter()
     with lock:
         state.pop(("user", normalized_user), None)
 
@@ -196,6 +266,9 @@ def register():
             error = "Username is required."
         elif len(username) > 80:
             error = "Username is too long."
+        elif "\r" in password or "\n" in password or "\x00" in password:
+            flash("Password cannot contain line breaks or NUL characters.", "error")
+            return render_template("auth/register.html", roles=ROLES), 400
         elif sum(1 for ch in password if not ch.isspace()) < 8:
             error = "Password must be at least 8 non-whitespace characters."
         elif len(password) > 128:
@@ -253,7 +326,7 @@ def login():
         username = request.form.get("username", "").strip()
         password = request.form.get("password", "")
         client_ip = _login_client_ip()
-        retry_after = _check_login_rate_limit(client_ip, username)
+        retry_after, reserved_keys = _acquire_login_slot(client_ip, username)
         if retry_after is not None:
             return (
                 render_template(
@@ -265,19 +338,34 @@ def login():
                 {"Retry-After": str(retry_after), "Cache-Control": "no-store"},
             )
 
-        db = get_db()
-        user = db.execute(
-            "SELECT id, username, password_hash, role FROM users WHERE username = ?",
-            (username,),
-        ).fetchone()
+        db = None
+        user = None
+        login_succeeded = False
+        record_failure = False
+        try:
+            db = get_db()
+            user = db.execute(
+                "SELECT id, username, password_hash, role FROM users WHERE username = ?",
+                (username,),
+            ).fetchone()
 
-        candidate_hash = user["password_hash"] if user is not None else DUMMY_PASSWORD_HASH
-        password_ok = check_password_hash(candidate_hash, password)
-        if user is None or not password_ok:
-            _record_login_failure(client_ip, username)
+            candidate_hash = user["password_hash"] if user is not None else DUMMY_PASSWORD_HASH
+            password_ok = check_password_hash(candidate_hash, password)
+            if user is None or not password_ok:
+                record_failure = True
+            else:
+                login_succeeded = True
+        finally:
+            _release_login_slot(
+                reserved_keys,
+                username=username,
+                failed=record_failure,
+                succeeded=login_succeeded,
+            )
+
+        if not login_succeeded:
             flash("Invalid username or password.", "error")
         else:
-            _clear_user_login_failures(username)
             old_session_id = session.get("session_id")
             with transaction(db, immediate=True):
                 now = iso_utc(utc_now())

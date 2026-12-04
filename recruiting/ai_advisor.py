@@ -64,6 +64,15 @@ def sanitize_untrusted_text(value: str | None, max_len: int) -> str:
     return cleaned
 
 
+def _sanitize_skill_list(skills: list[str], *, max_items: int = 20, max_len: int = 80) -> list[str]:
+    cleaned_items: list[str] = []
+    for skill in skills[:max_items]:
+        cleaned = sanitize_untrusted_text(skill, max_len)
+        if cleaned:
+            cleaned_items.append(cleaned)
+    return cleaned_items
+
+
 def _is_public_ip(ip_obj) -> bool:
     return bool(
         ip_obj.is_global
@@ -299,7 +308,7 @@ def _contains_leak_or_injection_artifact(texts: list[str], *, nonce: str, secret
             return True
     for secret in secrets_to_guard:
         cleaned = (secret or "").strip()
-        if len(cleaned) >= 6 and cleaned in combined:
+        if len(cleaned) >= 6 and cleaned.lower() in lowered:
             return True
     return False
 
@@ -493,9 +502,9 @@ def generate_candidate_insight(
     breakdown = explain_skill_match(candidate_skills, required_skills)
     payload = {
         "deterministic_match_score": breakdown["score"],
-        "matched_skills": breakdown["matched_skills"][:20],
-        "missing_skills": breakdown["missing_skills"][:20],
-        "extra_candidate_skills": breakdown["extra_skills"][:20],
+        "matched_skills": _sanitize_skill_list(breakdown["matched_skills"]),
+        "missing_skills": _sanitize_skill_list(breakdown["missing_skills"]),
+        "extra_candidate_skills": _sanitize_skill_list(breakdown["extra_skills"]),
         "job_title": sanitize_untrusted_text(job_title, 120),
         "company_name": sanitize_untrusted_text(company_name, 120),
         "job_description": sanitize_untrusted_text(job_description, 1500),
@@ -548,9 +557,9 @@ def generate_employer_insight(
     breakdown = explain_skill_match(candidate_skills, required_skills)
     payload = {
         "deterministic_match_score": breakdown["score"],
-        "matched_skills": breakdown["matched_skills"][:20],
-        "missing_skills": breakdown["missing_skills"][:20],
-        "extra_candidate_skills": breakdown["extra_skills"][:20],
+        "matched_skills": _sanitize_skill_list(breakdown["matched_skills"]),
+        "missing_skills": _sanitize_skill_list(breakdown["missing_skills"]),
+        "extra_candidate_skills": _sanitize_skill_list(breakdown["extra_skills"]),
         "job_title": sanitize_untrusted_text(job_title, 120),
         "job_description": sanitize_untrusted_text(job_description, 1500),
         "candidate_display_name": sanitize_untrusted_text(candidate_display_name, 80),
